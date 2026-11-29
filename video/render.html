@@ -5,10 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bot Film</title>
 <style>
-  @font-face { font-family: "Space Grotesk"; font-weight: 500; src: url(vendor/fonts/space-grotesk-latin-500-normal.woff2) format("woff2"); }
-  @font-face { font-family: "Space Grotesk"; font-weight: 700; src: url(vendor/fonts/space-grotesk-latin-700-normal.woff2) format("woff2"); }
-  @font-face { font-family: "JetBrains Mono"; font-weight: 400; src: url(vendor/fonts/jetbrains-mono-latin-400-normal.woff2) format("woff2"); }
-  @font-face { font-family: "JetBrains Mono"; font-weight: 700; src: url(vendor/fonts/jetbrains-mono-latin-700-normal.woff2) format("woff2"); }
+  /* Inter, variable weight; tabular figures so changing numbers do not jitter */
+  @font-face { font-family: "Inter"; font-weight: 100 900; font-style: normal; src: url(vendor/fonts/inter-latin-wght-normal.woff2) format("woff2"); font-feature-settings: "tnum" 1, "case" 1; }
   html, body { margin: 0; height: 100%; background: #020308; color: #cfe3f2; font: 15px Menlo, "SF Mono", "DejaVu Sans Mono", monospace; }
   #wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 12px; }
   #status { min-height: 20px; }
@@ -25,6 +23,7 @@
 </div>
 <script src="vendor/mp4-muxer.js"></script>
 <script src="scene.js"></script>
+<script src="hud.js"></script>
 <script src="render.js"></script>
 </body>
 </html>

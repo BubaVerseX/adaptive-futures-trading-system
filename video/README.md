@@ -36,27 +36,35 @@ travels once around while the chapter plays, and a tick marks every day.
 
 1. **Opening shot** (2 seconds, full frame): the bare ring draws itself on with
    its day ticks, the forge ignites with a flash and sparks, and the camera
-   pulls back from a close shot while the dashboard slides in around the picture.
+   pulls back from a close shot while the panels slide in around the picture.
 2. **The replay**: the forge weaves the link. Real highlights slow the replay
    down; the camera pushes in, tilts a little and pulls focus to the thread they
-   are about, which burns brighter, while the panels step back: a bot going
+   are about, which burns brighter, while the panels' text steps back: a bot going
    live, best and worst trade, win streaks, trade and coins-watched milestones.
    When a link is finished it flares and throws off a ring of sparks; a long
    pause becomes a short card while the camera moves to the next link.
 3. **Final shot** (full frame again): the panels leave, the camera steps back
    until the whole chain stands sharp over the final result.
 
-## The panels
+## The instrument around it
 
-- **Header**: the bots and their working parts (a chip lights up when that part
-  acts), the replay date and time, the current link, and a calendar strip of
-  when each bot was busy.
-- **Side**: activity, win rate, return per trade (size-weighted), the spread of
-  trade results, how trades ended (pump.fun exits) or which strategy opened
-  them (Bybit, from its logs), and a live feed.
-- **Bottom**: the P&L stream (shape only), results by bot, the range per trade
+One typeface (Inter): large figures in a light weight, small spaced capitals
+for labels, and numerals of equal width so changing numbers do not jitter.
+The panels are frosted glass: the chain shows through them as soft light.
+
+- **Header**: the replay date and time, the day count, the bots' working parts
+  (a mark lights up when that part acts) and a calendar line of when each bot
+  was busy.
+- **Main window**: the chain, with a small map of its links, a scale for how
+  far the current link is, and the legend.
+- **Side**: win rate, return per trade (size-weighted), the spread of trade
+  results, how trades ended (pump.fun exits) or which strategy opened them
+  (Bybit, from its logs), and a live feed.
+- **Bottom**: the P&L line (shape only), results by bot, the range per trade
   (worst · average · best, and pump.fun's average peak vs exit), and the most
   traded markets.
+- **Cards**: a highlight gets a glass card with a line to its thread; a long
+  pause and the final result get their own.
 
 **Return per trade** = everything won or lost ÷ everything put in (pump.fun:
 the SOL each buy cost; Bybit: the margin). For both bots together it is done in
@@ -91,9 +99,11 @@ Options: `--seconds N`, `--days N`, `--bybit-from 2026-05-01`, `--no-bybit`,
 - bloom, an anamorphic streak, light shafts from the forge, a faint drifting
   nebula, a touch of chromatic aberration, a filmic tone map and a colour grade.
 
-`render.js` is everything else: the replay clock, the highlight plan, the
-camera (position, tilt, focus, aperture), the panels and how they dock, and
-the MP4 encoder (WebCodecs + mp4-muxer).
+`hud.js` draws the instrument: the header, the glass modules and their small
+charts, and the cards. `scene.js` blurs the picture behind each panel.
 
-Fonts: Space Grotesk and JetBrains Mono (SIL Open Font License, in
-`vendor/fonts/`). MP4 packing: mp4-muxer (MIT, `vendor/`).
+`render.js` is the rest: the replay clock, the highlight plan, the camera
+(position, tilt, focus, aperture) and the MP4 encoder (WebCodecs + mp4-muxer).
+
+Font: Inter (SIL Open Font License, in `vendor/fonts/`). MP4 packing:
+mp4-muxer (MIT, `vendor/`).

@@ -408,12 +408,25 @@ void main() {
 }`;
   const FINAL_FS = `#version 300 es
 precision highp float;
-uniform sampler2D uScene, uBloom, uGlow;
+uniform sampler2D uScene, uBloom, uGlow, uBlur;
 uniform float uExposure, uBloomK, uMask;
 uniform vec2 uRes;
+uniform vec4 uPanel[14];   // x, y, w, h in pixels from the top left
+uniform float uPanelA[14]; // how present each one is
+uniform int uPanelN;
 in vec2 vUv;
 out vec4 o;
 void main() {
+  // glass: how much this pixel lies inside a panel (rounded corners)
+  float glass = 0.0;
+  vec2 fp = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
+  for (int i = 0; i < 14; i++) {
+    if (i >= uPanelN) break;
+    vec4 r = uPanel[i];
+    vec2 d = abs(fp - (r.xy + r.zw * 0.5)) - r.zw * 0.5 + 18.0;
+    float sd = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - 18.0;
+    glass = max(glass, (1.0 - smoothstep(-0.75, 0.75, sd)) * uPanelA[i]);
+  }
   // a touch of chromatic aberration towards the corners (whole pixels: no filtering needed)
   vec2 dir = vUv - 0.5;
   ivec2 px = ivec2(gl_FragCoord.xy);
@@ -421,7 +434,10 @@ void main() {
   ivec2 hi = ivec2(uRes) - 1;
   vec3 c = vec3(texelFetch(uScene, clamp(px + off, ivec2(0), hi), 0).r, texelFetch(uScene, px, 0).g, texelFetch(uScene, clamp(px - off, ivec2(0), hi), 0).b);
   c += texture(uBloom, vUv).rgb * uBloomK;
-  c += texture(uGlow, vUv).rgb;
+  vec3 glow = texture(uGlow, vUv).rgb;
+  c += glow;
+  // behind glass the picture is frosted: only its blurred light comes through
+  if (glass > 0.001) c = mix(c, texture(uBlur, vUv).rgb * 0.13 + glow * 0.7, glass);
   c = 1.0 - exp(-c * uExposure);            // filmic shoulder: bright stays coloured
   // grade: cool shadows, warm highlights, a little more contrast and colour
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -430,8 +446,11 @@ void main() {
   c = mix(c, c * c * (3.0 - 2.0 * c), 0.22);
   c = pow(max(c, 0.0), vec3(0.94));
   // under the header and the bottom panels the picture steps back
-  float band = smoothstep(0.270, 0.315, vUv.y) * (1.0 - smoothstep(0.826, 0.850, vUv.y));
-  o = vec4(c * mix(1.0, 0.10 + 0.90 * band, uMask), 1.0);
+  float band = smoothstep(0.285, 0.335, vUv.y) * (1.0 - smoothstep(0.790, 0.850, vUv.y));
+  c *= mix(1.0, 0.06 + 0.94 * band, uMask);
+  // the glass itself: a little darker, with a cool veil
+  c = mix(c, c * 0.56 + vec3(0.010, 0.014, 0.022), glass);
+  o = vec4(c, 1.0);
 }`;
 
   // ---------------------------------------------------------------- scene
@@ -737,7 +756,11 @@ void main() {
           const th = hash(sd, 1) * TAU;
           const ph = Math.acos(2 * hash(sd, 2) - 1);
           const sp = 0.15 + 0.7 * hash(sd, 3);
-          sparks.push(fp[0] + RM * 1.5 * Math.sin(ph) * Math.cos(th), fp[1] + RM * 0.3 * Math.cos(ph), fp[2] + RM * 1.5 * Math.sin(ph) * Math.sin(th), Math.sin(ph) * Math.cos(th) * sp, Math.cos(ph) * sp, Math.sin(ph) * Math.sin(th) * sp, c.ignite, hash(sd, 4), 3, 0.018 + 0.03 * hash(sd, 5), 1.0, 0.95, 0.85);
+          const heat = hash(sd, 6); // a few burn white, most glow in the link's colour
+          const lum = 0.16 + 0.55 * heat * heat;
+          const wh = heat * heat * heat * 0.55;
+          const size = 0.008 + 0.024 * hash(sd, 5) * hash(sd, 7);
+          sparks.push(fp[0] + RM * 1.5 * Math.sin(ph) * Math.cos(th), fp[1] + RM * 0.3 * Math.cos(ph), fp[2] + RM * 1.5 * Math.sin(ph) * Math.sin(th), Math.sin(ph) * Math.cos(th) * sp, Math.cos(ph) * sp, Math.sin(ph) * Math.sin(th) * sp, c.ignite, hash(sd, 4), 3, size, (c.color[0] + (1 - c.color[0]) * wh) * lum, (c.color[1] + (0.95 - c.color[1]) * wh) * lum, (c.color[2] + (0.85 - c.color[2]) * wh) * lum);
         }
       });
       CH.forEach((c, k) => {
@@ -777,10 +800,12 @@ void main() {
      *   hoops: [{k,f,gain,color}], hot: {bi,close,gain} | null,
      *   gain: thread brightness, linkBoost: [..] flare per link,
      *   mask: 0..1 dim the picture under the header and bottom panels,
-     *   rays: { point, gain } light shafts from this world point, exposure
+     *   rays: { point, gain } light shafts from this world point, exposure,
+     *   panels: [{x,y,w,h,a}] glass panels (pixels): the picture is frosted behind them
      * }
      */
-    function render(st) {
+    // fix this frame's camera (after this, project() answers for this frame)
+    function prepare(st) {
       const c = st.cam;
       const cp = Math.cos(c.pitch);
       const eye = [c.target[0] + c.dist * Math.sin(c.yaw) * cp, c.target[1] + c.dist * Math.sin(c.pitch), c.target[2] + c.dist * Math.cos(c.yaw) * cp];
@@ -789,6 +814,10 @@ void main() {
         VP[col * 4] += st.ox * VP[col * 4 + 3];
         VP[col * 4 + 1] += st.oy * VP[col * 4 + 3];
       }
+    }
+    function render(st) {
+      const c = st.cam;
+      prepare(st);
       const fogNear = c.dist - 1.5;
       const fogK = 0.13;
       const uPx = height / 2 / Math.tan(FOV / 2);
@@ -971,13 +1000,24 @@ void main() {
       bindTarget(null);
       gl.useProgram(P_FINAL.p);
       const F = P_FINAL.u;
-      [sceneT.tex, levels[0].tex, glowT.tex].forEach((tex, i) => {
+      [sceneT.tex, levels[0].tex, glowT.tex, levels[1].tex].forEach((tex, i) => {
         gl.activeTexture(gl.TEXTURE0 + i);
         gl.bindTexture(gl.TEXTURE_2D, tex);
       });
       gl.uniform1i(F.uScene, 0);
       gl.uniform1i(F.uBloom, 1);
       gl.uniform1i(F.uGlow, 2);
+      gl.uniform1i(F.uBlur, 3);
+      const panels = (st.panels || []).slice(0, 14);
+      const rect = new Float32Array(56);
+      const pa = new Float32Array(14);
+      panels.forEach((g, i) => {
+        rect.set([g.x, g.y, g.w, g.h], i * 4);
+        pa[i] = g.a;
+      });
+      gl.uniform4fv(F["uPanel[0]"], rect);
+      gl.uniform1fv(F["uPanelA[0]"], pa);
+      gl.uniform1i(F.uPanelN, panels.length);
       gl.uniform2f(F.uRes, width, height);
       gl.uniform1f(F.uExposure, (hdr ? 1.0 : 1.6) * (st.exposure || 1));
       gl.uniform1f(F.uBloomK, 0.13);
@@ -999,6 +1039,7 @@ void main() {
       canvas,
       hdr,
       build,
+      prepare,
       render,
       project,
       // world position of a trade's thread / a watched coin's thread / the forge point

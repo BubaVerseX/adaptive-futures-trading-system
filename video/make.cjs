@@ -122,11 +122,9 @@ function serve(payload, args) {
           "render.html",
           "render.js",
           "scene.js",
+          "hud.js",
           "vendor/mp4-muxer.js",
-          "vendor/fonts/space-grotesk-latin-500-normal.woff2",
-          "vendor/fonts/space-grotesk-latin-700-normal.woff2",
-          "vendor/fonts/jetbrains-mono-latin-400-normal.woff2",
-          "vendor/fonts/jetbrains-mono-latin-700-normal.woff2",
+          "vendor/fonts/inter-latin-wght-normal.woff2",
         ];
         if (!allowed.includes(file)) {
           res.writeHead(404);
