@@ -79,6 +79,7 @@ test(".env reader handles quotes and ignores comments", () => {
 test("make.cjs options", () => {
   assert.deepEqual(parseArgs(["--days", "1", "--chrome", "--no-bybit", "--seconds", "45"]), { open: true, days: 1, chrome: true, noBybit: true, seconds: 45 });
   assert.equal(parseArgs(["--no-open"]).open, false);
+  assert.deepEqual(parseArgs(["--brand", "ACME", "--handle", "@acme"]), { open: true, brand: "ACME", handle: "@acme" });
   assert.throws(() => parseArgs(["--nope"]), /unknown option/);
 });
 

@@ -44,7 +44,8 @@ const REW0 = 1.3; // the chain starts to unweave
 const REW1 = 2.9; // ...and is back at the first day
 const HUD_IN = 2.3; // the panels start sliding in
 const T0 = 3.2; // replay starts: the forge that ran back arrives at the first day, flares, and turns around
-let T1 = 25.4; // replay ends, the final shot begins
+const FINAL_LEN = 6.0; // the final shot: the whole chain, the result, then the name
+let T1 = 30 - FINAL_LEN; // replay ends, the final shot begins
 let R = T1 - T0;
 
 const canvas = document.getElementById("c");
@@ -222,7 +223,7 @@ function prepBot(bot, index) {
 
 function prep() {
   DUR = D.seconds || 30;
-  T1 = DUR - 4.6;
+  T1 = DUR - FINAL_LEN;
   R = T1 - T0;
   CLOCK = buildClock();
   BOTS = D.bots.map((b, i) => prepBot(b, i));
@@ -241,6 +242,22 @@ function prep() {
   ALL.shape = Float64Array.from(ALL.map((x) => (run += x.t.pnl / avgStake.get(x.B))));
   ALL.min = Math.min(0, ...ALL.shape);
   ALL.max = Math.max(0, ...ALL.shape);
+  // analysis series, over the trades in the order they closed
+  ALL.unit = Float64Array.from(ALL.map((x) => x.t.pnl / avgStake.get(x.B))); // one trade against its bot's usual stake
+  let best = 0;
+  ALL.dd = Float64Array.from(ALL.shape, (v) => {
+    best = Math.max(best, v);
+    return v - best; // how far below the best so far: the drawdown
+  });
+  ALL.ddMin = Math.min(-1e-9, ...ALL.dd);
+  let wins30 = 0;
+  ALL.roll = Float32Array.from(ALL, (x, i) => {
+    wins30 += x.t.pnl > 0 ? 1 : 0;
+    if (i >= 30) wins30 -= ALL[i - 30].t.pnl > 0 ? 1 : 0;
+    return wins30 / Math.min(30, i + 1); // share won of the last 30 trades
+  });
+  ALL.hour = Uint8Array.from(ALL, (x) => new Date(x.t.close).getHours());
+  ALL.ext = Math.max(1, ...ALL.map((x) => (x.t.pct === null ? 0 : Math.abs(x.t.pct)))); // the largest move in the film
   buildChapters();
   PLAN = planStory();
   buildScene();
@@ -384,6 +401,7 @@ function stateAt(p) {
     let exit = 0;
     let peakN = 0;
     const why = {};
+    const whyPct = {}; // per group: sum of results in percent, how many
     for (let i = 0; i < n; i++) {
       const t = B.trades[i];
       if (t.pnl > 0) wins++;
@@ -398,8 +416,15 @@ function stateAt(p) {
         exit += t.pct;
         peakN++;
       }
-      if (t.why) why[t.why] = (why[t.why] || 0) + 1;
-      else if (B.key === "bybit") why["~" + t.side] = (why["~" + t.side] || 0) + 1;
+      const group = t.why ? t.why : B.key === "bybit" ? "~" + t.side : null;
+      if (group) {
+        why[group] = (why[group] || 0) + 1;
+        if (t.pct !== null) {
+          const g = (whyPct[group] = whyPct[group] || [0, 0]);
+          g[0] += t.pct;
+          g[1]++;
+        }
+      }
     }
     const lines = upperBound(B.pAppear, p);
     return {
@@ -411,6 +436,7 @@ function stateAt(p) {
       avgPeak: peakN ? peak / peakN : null,
       avgExit: peakN ? exit / peakN : null,
       why,
+      whyPct,
       lines,
       watched: B.watched === null ? null : Math.min(B.watched, lines * B.perLine),
     };
@@ -425,12 +451,51 @@ function stateAt(p) {
     won += t.usd || 0;
     put += t.usdStake || 0;
   }
+  // the figures an analyst asks for first
+  let gain = 0;
+  let loss = 0;
+  let winPct = 0;
+  let winN = 0;
+  let lossPct = 0;
+  let lossN = 0;
+  let runW = 0;
+  let runL = 0;
+  let bestW = 0;
+  let bestL = 0;
+  for (let i = 0; i < m; i++) {
+    const t = ALL[i].t;
+    const u = ALL.unit[i];
+    if (u > 0) gain += u;
+    else loss -= u;
+    if (t.pnl > 0) {
+      runW++;
+      runL = 0;
+      bestW = Math.max(bestW, runW);
+      if (t.pct !== null) {
+        winPct += t.pct;
+        winN++;
+      }
+    } else {
+      runL++;
+      runW = 0;
+      bestL = Math.max(bestL, runL);
+      if (t.pct !== null) {
+        lossPct += t.pct;
+        lossN++;
+      }
+    }
+  }
   return {
     bots,
     m,
     trades: bots.reduce((s, b) => s + b.n, 0),
     wins: bots.reduce((s, b) => s + b.wins, 0),
     ret: priced && put > 0 && D.story.priced ? (won / put) * 100 : null,
+    profitFactor: loss > 0 ? gain / loss : null, // everything won / everything lost
+    avgWin: winN ? winPct / winN : null,
+    avgLoss: lossN ? lossPct / lossN : null,
+    bestW,
+    bestL,
   };
 }
 

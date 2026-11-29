@@ -1,5 +1,5 @@
 "use strict";
-/* global W, H, D, BOTS, CLOCK, ALL, PLAN, CHS, LOOK, COL, RING, SIDE, RING_CX, RING_CY, T0, T1, R, HUD_IN, REW0, FINAL_TOP, SCENE, ctx,
+/* global W, H, D, DUR, BOTS, CLOCK, ALL, PLAN, CHS, LOOK, COL, RING, SIDE, RING_CX, RING_CY, T0, T1, R, HUD_IN, REW0, FINAL_TOP, SCENE, ctx,
    txt, rgba, num, pct, pctPlain, pad2, clamp, smooth, easeOut, upperBound, signColor, dateText, timeText, MONTHS,
    dockAt, highlightAt, insertAt, isInsert, progressAt, headAt, envelope, anchorOf, toScreen */
 /*
@@ -15,7 +15,7 @@
 const ink = (a) => `rgba(234, 241, 250, ${a})`;
 const MONTHS_LONG = ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"];
 const WEEKDAYS = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"];
-const SIDE_H = [172, 172, 170, 148, 172, 110]; // heights of the side modules (their sum + gaps = the main window)
+const SIDE_H = [160, 144, 136, 118, 118, 146, 104]; // heights of the side modules (their sum + gaps = the main window)
 const GAP = 12;
 const FIGURE = /^([+−-]?[\d.,]+)(%)( per trade)?$/; // a highlight that is a percentage is set as a large figure
 
@@ -170,11 +170,11 @@ function row(g, y, name, color, drawMeter, value, valueColor = ink(0.92)) {
   txt(ctx, value, g.x + g.w - 20, y + 5, { size: 14, weight: 500, color: valueColor, align: "right", alpha: g.a });
 }
 
-function emblem(x, y, r, alpha) {
+function emblem(x, y, r, alpha, line = 1.6) {
   if (alpha <= 0.004) return;
   ctx.save();
   ctx.globalAlpha *= alpha;
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = line;
   ctx.strokeStyle = LOOK.bybit.color;
   ctx.beginPath();
   ctx.arc(x - r * 0.45, y, r, 0, Math.PI * 2);
@@ -211,9 +211,9 @@ function hudLayout(sec) {
     side.push({ x: SIDE.x + sx, y, w: SIDE.w, h, a: on(k, 0.1) * calm, ga: on(k, 0.1) });
     y += h + GAP;
   });
-  const stream = { x: 36, y: 1330 + by, w: W - 72, h: 74, a: d };
+  const stream = { x: 36, y: 1330 + by, w: W - 72, h: 96, a: d };
   const bw = (W - 72 - GAP * 2) / 3;
-  const bottom = [0, 1, 2].map((k) => ({ x: 36 + k * (bw + GAP), y: 1416 + by, w: bw, h: 444, a: on(k, 0.3) * calm, ga: on(k, 0.3) }));
+  const bottom = [0, 1, 2].map((k) => ({ x: 36 + k * (bw + GAP), y: 1438 + by, w: bw, h: 422, a: on(k, 0.3) * calm, ga: on(k, 0.3) }));
 
   // cards over the scene: a highlight, the pause between links, the final result
   const cards = [];
@@ -241,25 +241,25 @@ function hudLayout(sec) {
     }
   }
   const t = sec - T1;
+  let outro = 0;
   if (t > 0.9) {
     const n = D.story.totals.length;
     const both = D.story.overallRet !== null && n > 1;
     const bh = 132 + n * 86 + (both ? 102 : 0);
-    cards.push({ kind: "final", t, both, g: { x: 90, y: FINAL_TOP + (1 - easeOut((t - 1.0) / 0.9)) * 50, w: W - 180, h: bh, a: smooth((t - 1.0) / 0.7) } });
+    const leave = DUR - T1 - 2.1; // the result makes room for the name
+    outro = smooth((t - leave - 0.25) / 0.5);
+    cards.push({ kind: "final", t, both, g: { x: 90, y: FINAL_TOP + (1 - easeOut((t - 1.0) / 0.9)) * 50, w: W - 180, h: bh, a: smooth((t - 1.0) / 0.7) * (1 - smooth((t - leave) / 0.4)) } });
   }
   // the glass itself (blur, sheen) keeps its own presence: a panel stays a solid sheet while its text steps back
   const glassList = [...side, stream, ...bottom, ...cards.map((c) => c.g)].map((g) => ({ x: g.x, y: g.y, w: g.w, h: g.h, a: g.ga === undefined ? g.a : g.ga })).filter((g) => g.a > 0.004);
-  return { d, dh, ins, calm, side, stream, bottom, cards, glass: glassList };
+  return { d, dh, ins, calm, side, stream, bottom, cards, outro, glass: glassList };
 }
 
 // ------------------------------------------------------------------ header
 
 function hudHeader(a, sec, p) {
   if (a <= 0.004) return;
-  // wordmark, status, timecode
-  emblem(49, 53, 10, a);
-  const ww = txt(ctx, D.brand || "BUBAVERSE", 74, 58, { size: 15, weight: 600, spacing: 5.5, color: ink(0.95), alpha: a });
-  cap("TRADE ARCHITECTURE", 74 + ww + 18, 57.5, { alpha: a, color: ink(0.34), spacing: 3 });
+  // status, timecode (the name beside them is always on screen: see hudBrand)
   const tc = `${pad2(Math.floor(sec / 60))}:${pad2(Math.floor(sec % 60))}:${pad2(Math.floor((sec % 1) * 30))}`;
   const tw = txt(ctx, tc, W - 36, 58, { size: 13, weight: 400, spacing: 1.2, color: ink(0.55), align: "right", alpha: a });
   const status = D.demo ? "SAMPLE DATA" : "REAL TRADES";
@@ -397,13 +397,14 @@ function hudViewfinder(a, sec, p, cam, L) {
   shadeTop.addColorStop(0.3, "rgba(3,5,10,0.72)");
   shadeTop.addColorStop(1, "rgba(3,5,10,0)");
   ctx.fillStyle = shadeTop;
+  const edge = L.side[0].x - 6; // up to the side panels, wherever they are right now
   ctx.fillRect(0, y - 30, W, 30); // right across, above the side panels
-  ctx.fillRect(0, y, x + w + 12, 124);
+  ctx.fillRect(0, y, edge, 124);
   const shadeBottom = ctx.createLinearGradient(0, y + h - 96, 0, y + h + 8);
   shadeBottom.addColorStop(0, "rgba(3,5,10,0)");
   shadeBottom.addColorStop(1, "rgba(3,5,10,0.8)");
   ctx.fillStyle = shadeBottom;
-  ctx.fillRect(0, y + h - 96, x + w + 12, 104);
+  ctx.fillRect(0, y + h - 96, edge, 104);
   ctx.restore();
 
   // chain map: a small ring per link, its arc showing how much of it is forged
@@ -494,36 +495,119 @@ function hudViewfinder(a, sec, p, cam, L) {
   });
 }
 
-// ------------------------------------------------------------------ side modules
+// ------------------------------------------------------------------ side modules: the analysis
 
-function modWinRate(g, st) {
+// the plot area inside a module, and where a trade sits across it (trades in the order they closed)
+const plot = (g, top, bottom = 16) => ({ x: g.x + 20, y: g.y + top, w: g.w - 40, h: g.h - top - bottom });
+const xOfTrade = (pl, i) => pl.x + ((i + 1) / Math.max(1, ALL.length)) * pl.w;
+
+// the figures an analyst asks for first
+function modPerformance(g, st) {
   glass(g);
-  head(g, "01", "WIN RATE", st.trades ? `${num(st.trades)} TRADES` : "");
-  const v = st.trades ? (st.wins / st.trades) * 100 : null;
-  figure(v === null ? "—" : num(v, 1), v === null ? "" : "%", g.x + 18, g.y + 94, { size: 56, alpha: g.a });
-  BOTS.forEach((B, k) => {
-    const s = st.bots[k];
-    const share = s.n ? s.wins / s.n : null;
-    row(g, g.y + 124 + k * 26, B.look.short, B.look.color, (x, w) => meter(x, g.y + 124 + k * 26, w, share, B.look.color, g.a), share === null ? "—" : pctPlain(share * 100));
+  head(g, "01", "PERFORMANCE", st.trades ? `${num(st.trades)} TRADES` : "");
+  const win = st.trades ? (st.wins / st.trades) * 100 : null;
+  cap("WIN RATE", g.x + 20, g.y + 56, { alpha: g.a, size: 9, color: ink(0.36) });
+  figure(win === null ? "—" : num(win, 1), win === null ? "" : "%", g.x + 18, g.y + 102, { size: 46, alpha: g.a });
+  const ret = st.ret !== null ? st.ret : BOTS.length === 1 ? st.bots[0].ret : null;
+  cap("RETURN / TRADE", g.x + g.w - 20, g.y + 56, { alpha: g.a, size: 9, color: ink(0.36), align: "right" });
+  figure(ret === null ? "—" : `${ret > 0 ? "+" : ret < 0 ? "−" : ""}${num(ret, 2)}`, ret === null ? "" : "%", g.x + g.w - 20, g.y + 100, {
+    size: 31, weight: 300, alpha: g.a, align: "right", color: ret === null ? ink(0.5) : signColor(ret), unitColor: ret === null ? ink(0.5) : rgba(signColor(ret), 0.6),
+  });
+  ctx.save();
+  ctx.globalAlpha = g.a;
+  ctx.fillStyle = "rgba(255,255,255,0.09)";
+  ctx.fillRect(g.x + 20, g.y + 116, g.w - 40, 1);
+  ctx.restore();
+  const payoff = st.avgWin !== null && st.avgLoss ? st.avgWin / Math.abs(st.avgLoss) : null;
+  const pf = st.profitFactor;
+  [
+    [0, "PROFIT FACTOR", pf === null ? "—" : num(pf, 2), pf === null ? ink(0.5) : pf >= 1 ? COL.green : COL.red],
+    [122, "PAYOFF", payoff === null ? "—" : num(payoff, 2), ink(0.94)],
+    [196, "STREAKS", st.trades ? `W${st.bestW} · L${st.bestL}` : "—", ink(0.94)],
+  ].forEach(([dx, label, value, color]) => {
+    cap(label, g.x + 20 + dx, g.y + 133, { alpha: g.a, size: 8.5, color: ink(0.36), spacing: 1.8 });
+    txt(ctx, value, g.x + 20 + dx, g.y + 151, { size: 15, weight: 500, color, alpha: g.a });
   });
 }
 
-function modReturn(g, st) {
+// the running result, and under it how far it sits below its best so far
+function modEquity(g, st) {
   glass(g);
-  head(g, "02", "RETURN / TRADE", "SIZE-WEIGHTED");
-  const big = st.ret !== null ? st.ret : BOTS.length === 1 ? st.bots[0].ret : null;
-  figure(big === null ? "—" : `${big > 0 ? "+" : big < 0 ? "−" : ""}${num(big, 2)}`, big === null ? "" : "%", g.x + 18, g.y + 94, { size: 56, alpha: g.a, color: big === null ? ink(0.5) : signColor(big), unitColor: big === null ? ink(0.5) : rgba(signColor(big), 0.6) });
-  const scale = Math.max(1, ...D.story.totals.map((t) => Math.abs(t.ret || 0))) * 1.25;
-  BOTS.forEach((B, k) => {
-    const s = st.bots[k];
-    const y = g.y + 124 + k * 26;
-    row(g, y, B.look.short, B.look.color, (x, w) => meterDiv(x, y, w, s.ret === null ? null : s.ret / scale, g.a), s.ret === null ? "—" : pct(s.ret, 2), s.ret === null ? ink(0.4) : signColor(s.ret));
-  });
+  head(g, "02", "EQUITY · DRAWDOWN", "SHAPE");
+  const pl = plot(g, 46, 14);
+  const h1 = Math.round(pl.h * 0.62);
+  const y1 = pl.y + h1 + 9;
+  const h2 = pl.h - h1 - 9;
+  const span = Math.max(1e-9, ALL.max - ALL.min);
+  const yE = (v) => pl.y + h1 - ((v - ALL.min) / span) * h1;
+  const yD = (v) => y1 + (v / ALL.ddMin) * h2;
+  const n = st.m;
+  ctx.save();
+  ctx.globalAlpha = g.a;
+  ctx.setLineDash([2, 4]);
+  ctx.strokeStyle = "rgba(255,255,255,0.18)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(pl.x, yE(0));
+  ctx.lineTo(pl.x + pl.w, yE(0));
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = "rgba(255,255,255,0.10)";
+  ctx.fillRect(pl.x, y1, pl.w, 1);
+  if (n) {
+    // a soft body between the line and zero
+    ctx.beginPath();
+    ctx.moveTo(pl.x, yE(0));
+    for (let i = 0; i < n; i++) ctx.lineTo(xOfTrade(pl, i), yE(ALL.shape[i]));
+    ctx.lineTo(xOfTrade(pl, n - 1), yE(0));
+    ctx.closePath();
+    ctx.fillStyle = "rgba(255,255,255,0.06)";
+    ctx.fill();
+    // the line, in the colour of the bot that made each trade
+    ctx.lineWidth = 1.5;
+    ctx.lineJoin = "round";
+    let px = pl.x;
+    let py = yE(0);
+    let run = null;
+    for (let i = 0; i < n; i++) {
+      const color = ALL[i].B.look.color;
+      if (color !== run) {
+        if (run) ctx.stroke();
+        ctx.strokeStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        run = color;
+      }
+      px = xOfTrade(pl, i);
+      py = yE(ALL.shape[i]);
+      ctx.lineTo(px, py);
+    }
+    if (run) ctx.stroke();
+    // the drawdown hangs from its own line
+    ctx.beginPath();
+    ctx.moveTo(pl.x, y1);
+    for (let i = 0; i < n; i++) ctx.lineTo(xOfTrade(pl, i), yD(ALL.dd[i]));
+    ctx.lineTo(xOfTrade(pl, n - 1), y1);
+    ctx.closePath();
+    const under = ctx.createLinearGradient(0, y1, 0, y1 + h2);
+    under.addColorStop(0, rgba(COL.red, 0.3));
+    under.addColorStop(1, rgba(COL.red, 0.85));
+    ctx.fillStyle = under;
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.shadowColor = ALL[n - 1].B.look.color;
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.arc(px, py, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
-function modSpread(g, st, p) {
+// how the results of single trades spread, with the average win and the average loss
+function modDistribution(g, st, p) {
   glass(g);
-  head(g, "03", "TRADE RESULTS", "% PER TRADE");
+  head(g, "03", "DISTRIBUTION", "% PER TRADE");
   // twelve even steps across a scale that fits the trades so far (small moves on Bybit, big ones on pump.fun)
   let big = 0;
   for (let i = 0; i < st.m; i++) if (ALL[i].t.pct !== null) big = Math.max(big, Math.abs(ALL[i].t.pct));
@@ -545,8 +629,9 @@ function modSpread(g, st, p) {
   const max = Math.max(1, ...counts);
   const x0 = g.x + 22;
   const bw = (g.w - 44) / counts.length;
-  const base = g.y + g.h - 44;
-  const hmax = g.h - 104;
+  const base = g.y + g.h - 38;
+  const hmax = g.h - 92;
+  const X = (v) => x0 + ((clamp(v, -ext, ext) + ext) / (2 * ext)) * (g.w - 44);
   ctx.save();
   ctx.globalAlpha = g.a;
   ctx.fillStyle = "rgba(255,255,255,0.10)";
@@ -567,9 +652,18 @@ function modSpread(g, st, p) {
     ctx.lineTo(bx, base - Math.max(5, hh));
     ctx.stroke();
   });
-  // centre mark, and a dot where the latest trade landed
+  // centre mark, the two averages, and a dot where the latest trade landed
   ctx.fillStyle = ink(0.4);
   ctx.fillRect(x0 + 6 * bw - 0.5, base - hmax - 6, 1, hmax + 12);
+  for (const [v, color] of [[st.avgLoss, COL.red], [st.avgWin, COL.green]]) {
+    if (v === null) continue;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(X(v), base + 3);
+    ctx.lineTo(X(v) + 4, base + 9);
+    ctx.lineTo(X(v) - 4, base + 9);
+    ctx.fill();
+  }
   if (lastB >= 0 && lastAge < 0.8) {
     const color = lastB < 6 ? COL.red : COL.green;
     ctx.globalAlpha = g.a * (1 - lastAge / 0.8);
@@ -581,48 +675,150 @@ function modSpread(g, st, p) {
     ctx.fill();
   }
   ctx.restore();
-  cap(`−${ext}`, x0, base + 22, { alpha: g.a, size: 9.5, color: ink(0.3) });
-  cap("0", x0 + 6 * bw, base + 22, { alpha: g.a, size: 9.5, color: ink(0.3), align: "center" });
-  cap(`+${ext}`, g.x + g.w - 22, base + 22, { alpha: g.a, size: 9.5, color: ink(0.3), align: "right" });
+  cap(`−${ext}`, x0, base + 25, { alpha: g.a, size: 9, color: ink(0.3) });
+  cap(`+${ext}`, g.x + g.w - 22, base + 25, { alpha: g.a, size: 9, color: ink(0.3), align: "right" });
+  if (st.avgLoss !== null) cap(`AVG ${pct(st.avgLoss, 1)}`, x0 + 3.4 * bw, base + 25, { alpha: g.a, size: 9, color: rgba(COL.red, 0.9), align: "center", spacing: 1.2 });
+  if (st.avgWin !== null) cap(`AVG ${pct(st.avgWin, 1)}`, x0 + 8.6 * bw, base + 25, { alpha: g.a, size: 9, color: rgba(COL.green, 0.9), align: "center", spacing: 1.2 });
 }
 
-function modExits(g, st) {
+// is it getting better or worse: the share won of the last 30 trades, trade by trade
+function modRolling(g, st) {
+  glass(g);
+  const n = st.m;
+  head(g, "04", "WIN RATE · LAST 30", n ? pctPlain(ALL.roll[n - 1] * 100) : "");
+  const pl = plot(g, 44, 14);
+  const lo = 0.15;
+  const hi = 0.85;
+  const yOf = (v) => pl.y + pl.h - ((clamp(v, lo, hi) - lo) / (hi - lo)) * pl.h;
+  const mid = yOf(0.5);
+  ctx.save();
+  ctx.globalAlpha = g.a;
+  ctx.setLineDash([2, 4]);
+  ctx.strokeStyle = "rgba(255,255,255,0.2)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(pl.x, mid);
+  ctx.lineTo(pl.x + pl.w, mid);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (n > 1) {
+    // one line, green where it is above half and red where it is below
+    for (const [top, height, color] of [[pl.y - 4, mid - pl.y + 4, COL.green], [mid, pl.y + pl.h - mid + 4, COL.red]]) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(pl.x - 2, top, pl.w + 4, height);
+      ctx.clip();
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) ctx.lineTo(xOfTrade(pl, i), yOf(ALL.roll[i]));
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.lineJoin = "round";
+      ctx.stroke();
+      ctx.lineTo(xOfTrade(pl, n - 1), mid);
+      ctx.lineTo(xOfTrade(pl, 0), mid);
+      ctx.closePath();
+      ctx.fillStyle = rgba(color, 0.12);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+  if (n) {
+    ctx.fillStyle = "#fff";
+    ctx.shadowColor = ALL.roll[n - 1] >= 0.5 ? COL.green : COL.red;
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.arc(xOfTrade(pl, n - 1), yOf(ALL.roll[n - 1]), 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+  cap("50%", pl.x + pl.w, mid - 5, { alpha: g.a, size: 8.5, color: ink(0.3), align: "right", spacing: 1.2 });
+}
+
+// when it trades: how many trades closed in each hour of the day, green or red by that hour's result
+function modHours(g, st, p) {
+  glass(g);
+  head(g, "05", "BY HOUR", "TRADES · RESULT");
+  const count = new Array(24).fill(0);
+  const net = new Array(24).fill(0);
+  for (let i = 0; i < st.m; i++) {
+    count[ALL.hour[i]]++;
+    net[ALL.hour[i]] += ALL.unit[i];
+  }
+  const max = Math.max(1, ...count);
+  const maxNet = Math.max(1e-9, ...net.map(Math.abs));
+  const pl = plot(g, 46, 28);
+  const bw = pl.w / 24;
+  const base = pl.y + pl.h;
+  ctx.save();
+  ctx.globalAlpha = g.a;
+  ctx.fillStyle = "rgba(255,255,255,0.10)";
+  ctx.fillRect(pl.x, base + 0.5, pl.w, 1);
+  ctx.lineCap = "round";
+  ctx.lineWidth = Math.max(3, bw - 5.5);
+  for (let h = 0; h < 24; h++) {
+    const x = pl.x + h * bw + bw / 2;
+    if (!count[h]) {
+      ctx.fillStyle = "rgba(255,255,255,0.14)";
+      ctx.fillRect(x - 1, base - 3, 2, 2);
+      continue;
+    }
+    ctx.strokeStyle = rgba(net[h] >= 0 ? COL.green : COL.red, 0.4 + 0.6 * Math.sqrt(Math.abs(net[h]) / maxNet));
+    ctx.beginPath();
+    ctx.moveTo(x, base - 4);
+    ctx.lineTo(x, base - Math.max(5, Math.sqrt(count[h] / max) * pl.h));
+    ctx.stroke();
+  }
+  if (p >= 0) {
+    // the hour the replay is in
+    const now = new Date(CLOCK.msOf(p)).getHours();
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(pl.x + now * bw + 1.5, base + 3, bw - 3, 1.5);
+  }
+  ctx.restore();
+  for (const h of [0, 6, 12, 18]) cap(pad2(h), pl.x + h * bw + bw / 2, base + 19, { alpha: g.a, size: 8.5, color: ink(0.3), align: "center", spacing: 1 });
+  cap("23", pl.x + pl.w - bw / 2, base + 19, { alpha: g.a, size: 8.5, color: ink(0.3), align: "center", spacing: 1 });
+}
+
+// which strategy opened the trades (Bybit, from its logs) or how they ended (pump.fun): share and average result
+function modGroups(g, st) {
   const lastBot = st.m ? ALL[st.m - 1].B : BOTS[0];
   const ls = st.bots[BOTS.indexOf(lastBot)];
-  // Bybit: which strategy opened the trades (from the bot's logs); without logs, long vs short
   const tagged = Object.entries(ls.why).filter(([k]) => !k.startsWith("~"));
   const useTags = lastBot.key !== "bybit" || tagged.length > 0;
-  const title = lastBot.key === "bybit" ? (useTags ? "STRATEGY" : "DIRECTION") : "HOW IT ENDED";
+  const title = lastBot.key === "bybit" ? (useTags ? "BY STRATEGY" : "BY DIRECTION") : "BY EXIT";
   glass(g);
-  head(g, "04", title, lastBot.look.short);
-  const source = useTags ? tagged : Object.entries(ls.why).map(([k, v]) => [k.slice(1), v]);
-  const rows = source.sort((a2, b2) => b2[1] - a2[1]).slice(0, 4);
+  head(g, "06", title, lastBot.look.short);
+  const rows = (useTags ? tagged : Object.entries(ls.why)).sort((a2, b2) => b2[1] - a2[1]).slice(0, 4);
   const total = Math.max(1, rows.reduce((s2, x2) => s2 + x2[1], 0));
-  rows.forEach(([name, n], k) => {
-    const y = g.y + 60 + k * 24;
-    txt(ctx, name.toLowerCase(), g.x + 20, y + 4, { size: 12.5, weight: 400, color: ink(0.7), alpha: g.a });
-    meter(g.x + 142, y, g.w - 142 - 70, n / total, lastBot.look.color, g.a);
-    txt(ctx, pctPlain((n / total) * 100), g.x + g.w - 20, y + 5, { size: 13.5, weight: 500, color: ink(0.92), align: "right", alpha: g.a });
+  if (rows.length) {
+    cap("SHARE", g.x + 226, g.y + 52, { alpha: g.a, size: 8.5, color: ink(0.3), align: "right", spacing: 1.6 });
+    cap("AVG", g.x + g.w - 20, g.y + 52, { alpha: g.a, size: 8.5, color: ink(0.3), align: "right", spacing: 1.6 });
+  }
+  rows.forEach(([key, n], k) => {
+    const y = g.y + 74 + k * 21.5;
+    const avg = ls.whyPct[key] && ls.whyPct[key][1] ? ls.whyPct[key][0] / ls.whyPct[key][1] : null;
+    txt(ctx, key.replace(/^~/, "").toLowerCase(), g.x + 20, y + 4, { size: 12.5, weight: 400, color: ink(0.74), alpha: g.a });
+    meter(g.x + 122, y, 64, n / total, lastBot.look.color, g.a);
+    txt(ctx, pctPlain((n / total) * 100), g.x + 226, y + 4.5, { size: 12.5, weight: 500, color: ink(0.7), align: "right", alpha: g.a });
+    txt(ctx, avg === null ? "—" : pct(avg, 1), g.x + g.w - 20, y + 4.5, { size: 13, weight: 500, color: avg === null ? ink(0.4) : signColor(avg), align: "right", alpha: g.a });
   });
   if (!rows.length) cap("WAITING FOR THE FIRST TRADE", g.x + 20, g.y + 70, { alpha: g.a, color: ink(0.3) });
 }
 
-function modFeed(g, st, p) {
-  glass(g);
-  head(g, "05", "LIVE FEED");
-  const rows = Math.floor((g.h - 52) / 29);
+// the last trades, newest first
+function feedRows(g, y0, rows, st, p) {
   for (let k = 0; k < rows; k++) {
     const i = st.m - 1 - k;
     if (i < 0) break;
     const e = ALL[i];
-    const y = g.y + 66 + k * 29;
+    const y = y0 + k * 27;
     const age = (p - e.p) * R;
-    const fa = g.a * (1 - k * 0.15);
+    const fa = g.a * (1 - k * 0.17);
     const color = signColor(e.t.pnl);
     if (k === 0 && age < 0.5) {
       ctx.save();
       ctx.globalAlpha = g.a * 0.16 * (1 - age / 0.5);
-      rr(g.x + 10, y - 19, g.w - 20, 27, 8);
+      rr(g.x + 10, y - 18, g.w - 20, 25, 8);
       ctx.fillStyle = color;
       ctx.fill();
       ctx.restore();
@@ -663,7 +859,7 @@ function dayGrid() {
 
 function modDays(g, p) {
   glass(g);
-  head(g, "06", "DAYS", "RESULT PER DAY");
+  head(g, "07", "DAYS", "RESULT PER DAY");
   const G = dayGrid();
   const today = Math.floor((CLOCK.msOf(Math.max(0, p)) - G.t0) / 86400000);
   const x0 = g.x + 20;
@@ -695,94 +891,59 @@ function modDays(g, p) {
 
 // ------------------------------------------------------------------ bottom modules
 
-function modStream(g, p) {
+// every trade as a mark, in the order they closed: up for a win, down for a loss
+function modTape(g, st, p) {
   glass(g);
-  cap("P&L SHAPE", g.x + 20, g.y + 24, { alpha: g.a });
-  cap("BOTH BOTS · NO AMOUNTS", g.x + g.w - 20, g.y + 24, { alpha: g.a, align: "right", color: ink(0.28), weight: 500 });
-  const x = g.x + 20;
-  const w = g.w - 40;
-  const y0 = g.y + 34;
-  const hh = g.h - 46;
-  const span = Math.max(1e-9, ALL.max - ALL.min);
-  const yOf = (v) => y0 + hh - ((v - ALL.min) / span) * hh;
+  cap("EVERY TRADE", g.x + 20, g.y + 24, { alpha: g.a });
+  cap("RESULT IN %  ·  IN THE ORDER THEY CLOSED", g.x + g.w - 20, g.y + 24, { alpha: g.a, align: "right", color: ink(0.28), weight: 500 });
+  const pl = { x: g.x + 20, y: g.y + 36, w: g.w - 40, h: g.h - 48 };
+  const mid = pl.y + pl.h / 2;
+  // small results and large ones on one strip: the scale tightens towards the ends
+  const yOf = (v) => mid - Math.sign(v) * Math.sqrt(Math.min(1, Math.abs(v) / ALL.ext)) * (pl.h / 2);
+  const n = st.m;
   ctx.save();
   ctx.globalAlpha = g.a;
-  // pauses hatched
-  for (const gap of D.story.gaps) {
-    const a0 = x + CLOCK.pOf(gap.from) * w;
-    const a1 = Math.max(a0 + 3, x + CLOCK.pOf(gap.to) * w);
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(a0, y0, a1 - a0, hh);
-    ctx.clip();
-    ctx.strokeStyle = "rgba(255,255,255,0.10)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let q = a0 - hh; q < a1; q += 5) {
-      ctx.moveTo(q, y0 + hh);
-      ctx.lineTo(q + hh, y0);
-    }
-    ctx.stroke();
-    ctx.restore();
-  }
-  ctx.setLineDash([2, 5]);
-  ctx.strokeStyle = "rgba(255,255,255,0.16)";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(x, yOf(0));
-  ctx.lineTo(x + w, yOf(0));
-  ctx.stroke();
-  ctx.setLineDash([]);
-  const n = upperBound(ALL.p, p);
-  if (n) {
-    // a soft body between the line and zero
-    ctx.beginPath();
-    ctx.moveTo(x, yOf(0));
-    for (let i = 0; i < n; i++) ctx.lineTo(x + ALL.p[i] * w, yOf(ALL.shape[i]));
-    ctx.lineTo(x + ALL.p[n - 1] * w, yOf(0));
-    ctx.closePath();
-    const body = ctx.createLinearGradient(0, y0, 0, y0 + hh);
-    body.addColorStop(0, "rgba(255,255,255,0.10)");
-    body.addColorStop(1, "rgba(255,255,255,0.02)");
-    ctx.fillStyle = body;
-    ctx.fill();
-  }
-  ctx.lineWidth = 1.6;
-  ctx.lineJoin = "round";
-  let px = x;
-  let py = yOf(0);
-  let run = null;
+  ctx.fillStyle = "rgba(255,255,255,0.12)";
+  ctx.fillRect(pl.x, mid, pl.w, 1);
+  // where a new link of the chain starts
+  CHS.forEach((c, k) => {
+    if (!k) return;
+    const first = upperBound(ALL.p, c.p0 - 1e-9);
+    ctx.fillStyle = "rgba(255,255,255,0.16)";
+    ctx.fillRect(xOfTrade(pl, first) - 1, pl.y - 2, 1, pl.h + 4);
+  });
   for (let i = 0; i < n; i++) {
-    const color = ALL[i].B.look.color;
-    if (color !== run) {
-      if (run) ctx.stroke();
-      ctx.strokeStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(px, py);
-      run = color;
-    }
-    px = x + ALL.p[i] * w;
-    py = yOf(ALL.shape[i]);
-    ctx.lineTo(px, py);
+    const t = ALL[i].t;
+    const v = t.pct !== null ? t.pct : t.pnl > 0 ? ALL.ext * 0.02 : -ALL.ext * 0.02;
+    const x = xOfTrade(pl, i);
+    const y = yOf(v);
+    const color = t.pnl > 0 ? COL.green : COL.red;
+    ctx.fillStyle = rgba(color, 0.22);
+    ctx.fillRect(x - 0.5, Math.min(y, mid), 1, Math.abs(y - mid));
+    ctx.fillStyle = color;
+    ctx.fillRect(x - 1, y - 1, 2, 2);
   }
-  if (run) ctx.stroke();
   if (p >= 0 && n) {
+    const t = ALL[n - 1].t;
+    const v = t.pct !== null ? t.pct : t.pnl > 0 ? ALL.ext * 0.02 : -ALL.ext * 0.02;
     ctx.fillStyle = "#fff";
-    ctx.shadowColor = ALL[n - 1].B.look.color;
+    ctx.shadowColor = t.pnl > 0 ? COL.green : COL.red;
     ctx.shadowBlur = 12;
     ctx.beginPath();
-    ctx.arc(px, py, 3, 0, Math.PI * 2);
+    ctx.arc(xOfTrade(pl, n - 1), yOf(v), 3, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
+  cap(`+${num(ALL.ext, 0)}%`, pl.x, pl.y + 8, { alpha: g.a, size: 8.5, color: ink(0.26), spacing: 1.2 });
+  cap(`−${num(ALL.ext, 0)}%`, pl.x, pl.y + pl.h, { alpha: g.a, size: 8.5, color: ink(0.26), spacing: 1.2 });
 }
 
 function modResults(g, st) {
   glass(g);
-  head(g, "07", "RESULTS BY BOT");
+  head(g, "08", "RESULTS BY BOT");
   const cx = g.x + g.w / 2;
-  const cy = g.y + 196;
-  const r = 104;
+  const cy = g.y + 180;
+  const r = 96;
   const segs = [];
   BOTS.forEach((B, k) => {
     const s = st.bots[k];
@@ -833,8 +994,7 @@ function modResults(g, st) {
   cap("WON", cx, cy + 46, { alpha: g.a, align: "center", color: ink(0.36), spacing: 4 });
   BOTS.forEach((B, k) => {
     const s = st.bots[k];
-    const y = g.y + 360 + k * 32;
-    const share = st.trades ? s.n / st.trades : 0;
+    const y = g.y + 332 + k * 30;
     ctx.save();
     ctx.globalAlpha = g.a;
     ctx.fillStyle = B.look.color;
@@ -843,15 +1003,16 @@ function modResults(g, st) {
     ctx.fill();
     ctx.restore();
     txt(ctx, B.look.short, g.x + 36, y, { size: 11, weight: 600, spacing: 2, color: B.look.color, alpha: g.a });
-    meter(g.x + 104, y - 4, g.w - 104 - 78, share, B.look.color, g.a);
-    txt(ctx, pctPlain(share * 100), g.x + g.w - 20, y + 1, { size: 13.5, weight: 500, align: "right", alpha: g.a });
+    txt(ctx, s.n ? pctPlain((s.wins / s.n) * 100) : "—", g.x + g.w - 124, y + 1, { size: 13.5, weight: 500, align: "right", alpha: g.a });
+    if (s.n) cap("WON", g.x + g.w - 118, y, { alpha: g.a, size: 8.5, color: ink(0.34), spacing: 1.6 });
+    txt(ctx, s.ret === null ? "—" : pct(s.ret, 2), g.x + g.w - 20, y + 1, { size: 13.5, weight: 500, align: "right", alpha: g.a, color: s.ret === null ? ink(0.4) : signColor(s.ret) });
   });
-  cap("SHARE OF TRADES", g.x + 36, g.y + g.h - 18, { alpha: g.a, size: 9, color: ink(0.26) });
+  cap("RING = SHARE OF TRADES · BRIGHT = WON", g.x + 20, g.y + g.h - 16, { alpha: g.a, size: 8.5, color: ink(0.26), spacing: 1.6 });
 }
 
 function modRange(g, st) {
   glass(g);
-  head(g, "08", "RANGE PER TRADE");
+  head(g, "09", "RANGE PER TRADE");
   const rows = [];
   BOTS.forEach((B, k) => {
     const s = st.bots[k];
@@ -864,7 +1025,7 @@ function modRange(g, st) {
     rows.push({ name: "PUMP · PEAK VS EXIT", color: LOOK.pump.color, lo: has ? s.avgExit : null, hi: has ? s.avgPeak : null, kind: "peak" });
   }
   rows.forEach((r, k) => {
-    const y = g.y + 78 + k * 122;
+    const y = g.y + 76 + k * 114;
     txt(ctx, r.name, g.x + 20, y, { size: 11, weight: 600, spacing: 2, color: r.color, alpha: g.a });
     const x0 = g.x + 26;
     const w = g.w - 52;
@@ -923,28 +1084,36 @@ function modRange(g, st) {
   });
 }
 
-function modTop(g, st) {
+function modTop(g, st, p) {
   glass(g);
-  head(g, "09", "MOST TRADED", "SHARE");
+  head(g, "10", "MOST TRADED", "SHARE");
   const counts = new Map();
   for (let i = 0; i < st.m; i++) {
     const e = ALL[i];
     const k = `${e.B.key}|${e.t.label}`;
     counts.set(k, (counts.get(k) || 0) + 1);
   }
-  const top = [...counts.entries()].sort((a2, b2) => b2[1] - a2[1]).slice(0, 7);
+  const top = [...counts.entries()].sort((a2, b2) => b2[1] - a2[1]).slice(0, 5);
   const total = Math.max(1, st.m);
   const max = top.length ? top[0][1] : 1;
   top.forEach(([k, n], i) => {
     const [bot, label] = k.split("|");
     const color = (LOOK[bot] || LOOK.pump).color;
-    const y = g.y + 74 + i * 51;
+    const y = g.y + 70 + i * 42;
     txt(ctx, pad2(i + 1), g.x + 20, y, { size: 10.5, weight: 500, spacing: 1.2, color: ink(0.28), alpha: g.a });
     txt(ctx, label.replace(/USDT$/, "").slice(0, 10), g.x + 48, y, { size: 14.5, weight: 500, color: ink(0.94), alpha: g.a });
     txt(ctx, pctPlain((n / total) * 100, 1), g.x + g.w - 20, y, { size: 13.5, weight: 500, color: ink(0.8), align: "right", alpha: g.a });
-    meter(g.x + 48, y + 15, g.w - 68, n / max, color, g.a);
+    meter(g.x + 48, y + 13, g.w - 68, n / max, color, g.a);
   });
   if (!top.length) cap("NO TRADES YET", g.x + 20, g.y + 76, { alpha: g.a, color: ink(0.28) });
+  // the last trades, under a hairline
+  ctx.save();
+  ctx.globalAlpha = g.a;
+  ctx.fillStyle = "rgba(255,255,255,0.09)";
+  ctx.fillRect(g.x + 20, g.y + 270, g.w - 40, 1);
+  ctx.restore();
+  head({ ...g, y: g.y + 262 }, "11", "LIVE FEED");
+  feedRows(g, g.y + 326, 4, st, p);
 }
 
 // ------------------------------------------------------------------ cards over the scene
@@ -1155,6 +1324,64 @@ function cardFinal(c) {
   }
 }
 
+// ------------------------------------------------------------------ the name
+
+// The name is on screen from the first frame to the last, top left, so whoever sees the
+// film anywhere can find who made it. A trailing X is set in gold.
+function brandParts() {
+  const name = String(D.brand || "BUBAVERSEX").toUpperCase();
+  const split = name.length > 1 && name.endsWith("X");
+  return { base: split ? name.slice(0, -1) : name, x: split };
+}
+function hudBrand(tagline) {
+  const y = 60;
+  // a soft shade at the very top, so the name reads over a bright picture too
+  const shade = ctx.createLinearGradient(0, 0, 0, 130);
+  shade.addColorStop(0, "rgba(3,5,10,0.62)");
+  shade.addColorStop(1, "rgba(3,5,10,0)");
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, W, 130);
+  emblem(53, y - 8, 14, 1, 2.1);
+  const { base, x } = brandParts();
+  const o = { size: 24, weight: 700, spacing: 7 };
+  let w = txt(ctx, base, 86, y + 1, { ...o, color: ink(0.98) });
+  if (x) w += o.spacing + txt(ctx, "X", 86 + w + o.spacing, y + 1, { ...o, color: COL.gold, glow: 14 });
+  cap("TRADE ARCHITECTURE", 86 + w + 20, y - 2, { alpha: tagline, color: ink(0.34), spacing: 3 });
+}
+
+// the closing card: the name large, and where to find it
+function hudOutro(a) {
+  if (a <= 0.004) return;
+  const cx = W / 2;
+  const rise = (1 - easeOut(a)) * 26;
+  const y = FINAL_TOP + 178 + rise;
+  ctx.save();
+  ctx.globalAlpha = a;
+  const shade = ctx.createLinearGradient(0, y - 230, 0, y + 250);
+  shade.addColorStop(0, "rgba(3,5,10,0)");
+  shade.addColorStop(0.35, "rgba(3,5,10,0.72)");
+  shade.addColorStop(0.8, "rgba(3,5,10,0.72)");
+  shade.addColorStop(1, "rgba(3,5,10,0)");
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, y - 230, W, 480);
+  ctx.restore();
+  emblem(cx, y - 122, 34, a, 2.6);
+  const { base, x } = brandParts();
+  const o = { size: 78, weight: 700, spacing: 13 };
+  const wb = widthOf(base, o.size, o.weight, o.spacing);
+  const wx = x ? o.spacing + widthOf("X", o.size, o.weight) : 0;
+  const x0 = cx - (wb + wx) / 2;
+  txt(ctx, base, x0, y, { ...o, color: ink(0.98), alpha: a });
+  if (x) txt(ctx, "X", x0 + wb + o.spacing, y, { ...o, color: COL.gold, alpha: a, glow: 22 });
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.fillStyle = "rgba(255,255,255,0.24)";
+  ctx.fillRect(cx - 44, y + 36, 88, 1);
+  ctx.restore();
+  cap("FIND ME", cx, y + 78, { alpha: a, align: "center", size: 12.5, color: ink(0.6), spacing: 8 });
+  txt(ctx, String(D.handle || "@BubaVerseX"), cx, y + 128, { size: 40, weight: 500, color: COL.gold, align: "center", alpha: a, spacing: 0.6 });
+}
+
 // ------------------------------------------------------------------ draw
 
 function hudFooter(a) {
@@ -1169,17 +1396,18 @@ function hudDraw(sec, p, st, cam, L) {
   hudHeader(L.dh, sec, p);
   ctx.restore();
   hudViewfinder(d, sec, p, cam, L);
-  const [g1, g2, g3, g4, g5, g6] = L.side;
-  modWinRate(g1, st);
-  modReturn(g2, st);
-  modSpread(g3, st, p);
-  modExits(g4, st);
-  modFeed(g5, st, p);
-  modDays(g6, p);
-  modStream(L.stream, p);
+  const [g1, g2, g3, g4, g5, g6, g7] = L.side;
+  modPerformance(g1, st);
+  modEquity(g2, st);
+  modDistribution(g3, st, p);
+  modRolling(g4, st);
+  modHours(g5, st, p);
+  modGroups(g6, st);
+  modDays(g7, p);
+  modTape(L.stream, st, p);
   modResults(L.bottom[0], st);
   modRange(L.bottom[1], st);
-  modTop(L.bottom[2], st);
+  modTop(L.bottom[2], st, p);
   ctx.save();
   ctx.translate(0, (1 - d) * 640);
   hudFooter(d);
@@ -1190,15 +1418,16 @@ function hudDraw(sec, p, st, cam, L) {
     else if (c.kind === "pause") cardPause(c);
     else cardFinal(c);
   }
-  // the final shot: a quiet title line once the panels are gone
+  // the final shot: the day count, then the result makes room for the name
   const t = sec - T1;
+  let tag = L.dh;
   if (t > 0.5) {
     const la = smooth((t - 0.9) / 0.7);
-    emblem(53, 59, 10, la);
-    const ww = txt(ctx, D.brand || "BUBAVERSE", 78, 64, { size: 15, weight: 600, spacing: 5.5, color: ink(0.95), alpha: la });
-    cap("TRADE ARCHITECTURE", 78 + ww + 18, 63.5, { alpha: la, color: ink(0.34), spacing: 3 });
+    tag = Math.max(tag, la);
     const days = Math.max(1, Math.ceil(CLOCK.span / 86400000));
-    cap(`FINAL  ·  ${days} DAYS`, W - 40, 63.5, { alpha: la, align: "right", color: COL.gold, spacing: 3.4, size: 11.5 });
+    cap(`FINAL  ·  ${days} DAYS`, W - 40, 58, { alpha: la, align: "right", color: COL.gold, spacing: 3.4, size: 11.5 });
     hudFooter(la);
+    hudOutro(L.outro);
   }
+  hudBrand(tag);
 }

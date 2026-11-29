@@ -28,6 +28,8 @@ Options:
   --chrome              open in Google Chrome instead of the default browser
   --no-open             just print the link
   --paper               use the pump bot's paper trades instead of live ones
+  --brand NAME          the name shown through the film (default BUBAVERSEX)
+  --handle @NAME        where to find you, shown on the closing card (default @BubaVerseX)
 `;
 
 const fs = require("fs");
@@ -54,6 +56,8 @@ function parseArgs(argv) {
     else if (k === "--no-open") a.open = false;
     else if (k === "--paper") a.paper = true;
     else if (k === "--port") a.port = Number(argv[++i]);
+    else if (k === "--brand") a.brand = argv[++i];
+    else if (k === "--handle") a.handle = argv[++i];
     else throw new Error(`unknown option ${k} (see --help)`);
   }
   return a;
@@ -175,7 +179,7 @@ async function main() {
   if (args.help) return console.log(HELP);
   const { demo, bots, story } = await collect(args);
   const seconds = Number.isFinite(args.seconds) ? Math.min(90, Math.max(20, args.seconds)) : 30;
-  const payload = { demo, generatedAt: Date.now(), seconds, bots, story };
+  const payload = { demo, generatedAt: Date.now(), seconds, bots, story, brand: args.brand || "BUBAVERSEX", handle: args.handle || "@BubaVerseX" };
   const file = await serve(payload, args);
   if (args.open && process.platform === "darwin") execFile("open", ["-R", file]);
 }

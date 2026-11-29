@@ -48,7 +48,12 @@ travels once around while the chapter plays, and a tick marks every day.
    streaks, milestones) slow the replay down and get a small card. A long
    pause becomes a card while the camera moves to the next link.
 3. **Final shot**: the camera steps back until the whole chain stands over the
-   final result.
+   final result. Then the result makes room for **the closing card: the name,
+   large, and where to find it**.
+
+**The name** (BUBAVERSEX, the X in gold) is on screen from the first frame to
+the last, top left, so whoever sees the film anywhere can find who made it.
+Change it with `--brand NAME` and `--handle @name`.
 
 Important text is kept clear of the bottom of the frame, where video apps put
 their own captions and buttons.
@@ -66,13 +71,21 @@ behind them as soft light.
 - **Main window**: a small map of the links, a scale for how far the current
   link is, how many strands, threads and needles there are so far, and a tag
   on the trade that just closed.
-- **Side**: win rate, return per trade (size-weighted), the spread of trade
-  results, how trades ended (pump.fun exits) or which strategy opened them
-  (Bybit, from its logs), a live feed, and every day of the story as a cell
-  (green or red by that day's result).
-- **Bottom**: the P&L line (shape only), results by bot, the range per trade
-  (worst · average · best, and pump.fun's average peak vs exit), and the most
-  traded markets.
+- **Side: the analysis.** Performance (win rate, return per trade, profit
+  factor, payoff, longest winning and losing streak); the equity line with
+  its drawdown under it (shape only); the distribution of trade results with
+  the average win and the average loss; the win rate of the last 30 trades,
+  trade by trade; trades by hour of the day, green or red by that hour's
+  result; share and average result by strategy (Bybit, from its logs) or by
+  exit (pump.fun); and every day of the story as a cell.
+- **Bottom**: every trade as a mark in the order they closed, results by bot,
+  the range per trade (worst · average · best, and pump.fun's average peak vs
+  exit), the most traded markets and a live feed.
+
+**Profit factor** = everything won ÷ everything lost. **Payoff** = the average
+win ÷ the average loss. Where both bots are counted together, each trade is
+measured against its own bot's usual stake, so the bigger account does not
+drown the smaller one.
 
 **Return per trade** = everything won or lost ÷ everything put in (pump.fun:
 the SOL each buy cost; Bybit: the margin). For both bots together it is done in
@@ -92,7 +105,8 @@ dollars at each day's SOL price; without a SOL price that line is left out.
 A source that is missing just leaves its part out.
 
 Options: `--seconds N`, `--days N`, `--bybit-from 2026-05-01`, `--no-bybit`,
-`--no-pump`, `--chrome`, `--no-open`, `--paper`.
+`--no-pump`, `--chrome`, `--no-open`, `--paper`, `--brand NAME`,
+`--handle @name`.
 
 ## How it is drawn
 
