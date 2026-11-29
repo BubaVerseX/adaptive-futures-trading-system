@@ -9,11 +9,11 @@
  *   /?t=12.5     draw one frame at 12.5 s             (stills / checks)
  *   /?play=1     play it live in the page
  *
- * Layout: header and clock on top; THE CHAIN in the main window (a real 3D scene,
- * see scene.js: every chapter of the story forges one link, woven from its trades)
- * with instrument panels down the right side; a P&L stream and three panels along
- * the bottom. Results are shown in percent only, never in dollars or SOL. The
- * replay runs from the first trade to today and slows down on real highlights.
+ * The film: it opens close on the finished chain (a real 3D scene, see scene.js: every
+ * chapter of the story forges one link, woven from its records), runs time back to the
+ * first day, then replays the whole history while instrument panels (hud.js) float over
+ * the picture. The best and the worst trades get the whole frame. It ends on the whole
+ * chain and the result. Results are shown in percent only, never in dollars or SOL.
  */
 
 const W = 1080;
@@ -38,8 +38,12 @@ const RING_CX = RING.x + RING.w / 2;
 const RING_CY = RING.y + RING.h / 2 + 6;
 
 let DUR = 30;
-const HUD_IN = 1.0; // the panels start sliding in
-const T0 = 2.2; // replay starts: after the opening shot, once the panels have docked
+// The cold open: the film starts close on the finished chain; then time runs back to
+// the first day, and the replay begins.
+const REW0 = 1.3; // the chain starts to unweave
+const REW1 = 2.9; // ...and is back at the first day
+const HUD_IN = 2.3; // the panels start sliding in
+const T0 = 3.2; // replay starts: the forge that ran back arrives at the first day, flares, and turns around
 let T1 = 25.4; // replay ends, the final shot begins
 let R = T1 - T0;
 
@@ -59,6 +63,10 @@ const mk = (w, h) => {
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 const easeOut = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
+const smoother = (x) => {
+  const t = clamp(x, 0, 1);
+  return t * t * t * (t * (6 * t - 15) + 10);
+};
 function upperBound(arr, v) {
   let lo = 0;
   let hi = arr.length;
@@ -194,6 +202,8 @@ function prepBot(bot, index) {
   B.pAppear = Float64Array.from(L.map((l) => CLOCK.pOf(l.t)));
   B.pClose = Float64Array.from(B.trades.map((t) => CLOCK.pOf(t.close)));
   B.pOpen = Float64Array.from(B.trades.map((t, i) => (t.open ? Math.min(CLOCK.pOf(t.open), B.pClose[i]) : B.pClose[i])));
+  // orders that were refused: failed buys (pump.fun) and fee-gate skips (Bybit)
+  B.rejectP = Float64Array.from([...(B.fails || []), ...(B.rejects || [])].map((f) => CLOCK.pOf(f.t)).sort((a, b) => a - b));
   B.tradeOfLine = new Int32Array(L.length).fill(-1);
   B.trades.forEach((t, i) => {
     if (t.line >= 0 && t.line < L.length) B.tradeOfLine[t.line] = i;
@@ -309,17 +319,21 @@ function planStory() {
     }
     cands.push(c);
   }
-  // intermissions first: they are the turning points of the story
-  const rank = (h) => (h.kind === "gap" ? 100 : h.priority);
+  // intermissions first: they are the turning points of the story; then the best and the worst trades
+  const rank = (h) => (h.kind === "gap" ? 100 : h.priority + (h.kind === "worst" ? 1.5 : 0));
   cands.sort((a, b) => rank(b) - rank(a) || a.t - b.t);
+  const APART = 1.75; // seconds a highlight keeps the stage before the next may start
   let sel = [];
   for (const c of cands) {
     const trial = [...sel, c];
     const map = buildMap(trial);
     if (!map) continue;
-    const ws = trial.map((h) => windowOf(h, map)).sort((a, b) => a[0] - b[0]);
-    let ok = ws[0][0] >= T0 - 0.25 && ws[ws.length - 1][1] <= T1 + 0.3;
-    for (let i = 1; i < ws.length && ok; i++) if (ws[i][0] < ws[i - 1][1] + 0.12) ok = false;
+    const ws = trial.map((h) => ({ gap: h.kind === "gap", w: windowOf(h, map) })).sort((a, b) => a.w[0] - b.w[0]);
+    let ok = ws[0].w[0] >= T0 - 0.25 && ws[ws.length - 1].w[1] <= T1 + 0.5;
+    for (let i = 1; i < ws.length && ok; i++) {
+      const prev = ws[i - 1];
+      if (ws[i].w[0] < (prev.gap ? prev.w[1] + 0.12 : Math.min(prev.w[1] + 0.12, prev.w[0] + APART))) ok = false;
+    }
     if (ok) sel = trial;
   }
   const map = buildMap(sel) || buildMap([]);
@@ -328,10 +342,33 @@ function planStory() {
     h.win = windowOf(h, map);
     h.s = h.kind === "gap" ? map.secOf(h.p0) : map.secOf(h.p);
   }
-  return { sel, map };
+  // a highlight that is followed closely leaves a little early
+  for (let i = 0; i + 1 < sel.length; i++) {
+    if (sel[i].kind !== "gap") sel[i].win[1] = Math.min(sel[i].win[1], sel[i + 1].win[0] - 0.1);
+  }
+  // the best and the worst trades get the whole frame: the panels leave for the shot.
+  // Two such shots close together stay one stretch (the panels do not hop in and out).
+  const shots = [];
+  for (const h of sel) {
+    if (!isInsert(h)) continue;
+    const a = h.s - 0.5;
+    const b = h.win[1];
+    const last = shots[shots.length - 1];
+    if (last && a - last[1] < 1.5) last[1] = b;
+    else shots.push([a, b]);
+  }
+  // a shot that ends just before the final shot runs into it: the panels stay away
+  if (shots.length && T1 - shots[shots.length - 1][1] < 1.5) shots[shots.length - 1][1] = T1 + 1.6;
+  return { sel, map, shots };
 }
+const isInsert = (h) => h.kind === "best" || h.kind === "worst";
 
-const progressAt = (sec) => (sec < T0 ? -1 : sec >= T1 ? 1 : PLAN.map.pAt(sec));
+function progressAt(sec) {
+  if (sec < REW0) return 1; // the cold open shows the finished chain...
+  if (sec < REW1) return 1 - smoother((sec - REW0) / (REW1 - REW0)); // ...then time runs back to the first day
+  if (sec < T0) return -1;
+  return sec >= T1 ? 1 : PLAN.map.pAt(sec);
+}
 
 // ------------------------------------------------------------------ state at a point of the replay
 
@@ -402,10 +439,10 @@ function stateAt(p) {
 let SCENE;
 let CHS; // the chapters as stretches of the replay: { p0, p1, s0, s1, bots, color, ticks }
 let MOVES; // camera moves from one link to the next: [fromSec, toSec]
-const CLOSE_DIST = 5.8; // camera distance while a link is being forged
-const FINAL_TOP = 1340; // top of the result card in the final shot
+const CLOSE_DIST = 4.7; // camera distance while a link is being forged: the ring is wider than its window
+const FINAL_TOP = 1150; // top of the result card in the final shot (clear of the bottom, where apps put captions)
 const ANCHOR_OPEN = [W / 2, 900]; // where the camera's target sits in the frame: opening shot
-const ANCHOR_END = [W / 2, 725]; // ...and final shot (docked, it is the centre of the main window)
+const ANCHOR_END = [W / 2, 665]; // ...and final shot (docked, it is the centre of the main window)
 const hex3 = (hex) => {
   const n = parseInt(hex.slice(1), 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
@@ -438,7 +475,7 @@ function buildScene() {
   CHS.forEach((c, k) => {
     c.s0 = PLAN.map.secOf(c.p0);
     c.s1 = PLAN.map.secOf(c.p1);
-    c.ignite = k === 0 ? 0.6 : c.s0 - 0.3; // the forge lights up just before its link starts
+    c.ignite = c.s0 - 0.3; // the forge lights up just before its link starts
   });
   MOVES = [];
   for (let k = 1; k < CHS.length; k++) {
@@ -456,6 +493,7 @@ function buildScene() {
       trades: B.trades,
       pOpen: B.pOpen,
       pClose: B.pClose,
+      rejects: B.rejectP,
     })),
   });
 }
@@ -476,12 +514,12 @@ function anchorOf(h) {
 
 function envelope(h, sec) {
   if (h.kind === "gap") return 0;
-  return smooth((sec - (h.s - 0.3)) / 0.45) * (1 - smooth((sec - (h.s + 1.35)) / 0.55));
+  return smooth((sec - (h.s - 0.3)) / 0.45) * (1 - smooth((sec - (h.win[1] - 0.6)) / 0.55));
 }
 
-// 0 = the picture fills the frame (opening and final shot), 1 = docked into the dashboard
+// 0 = the picture fills the frame (cold open and final shot), 1 = the panels are docked
 function dockAt(sec) {
-  return smooth((sec - HUD_IN) / 1.2) * (1 - smooth((sec - T1 - 0.05) / 1.0));
+  return smooth((sec - HUD_IN) / 1.0) * (1 - smooth((sec - T1 - 0.05) / 1.0));
 }
 // how strongly a highlight has the stage right now (0..1)
 function highlightAt(sec) {
@@ -489,14 +527,29 @@ function highlightAt(sec) {
   for (const h of PLAN.sel) e = Math.max(e, envelope(h, sec));
   return e;
 }
+// 1 while a full-frame shot of a trade runs (the panels are away), else 0
+function insertAt(sec) {
+  let e = 0;
+  for (const [a, b] of PLAN.shots) e = Math.max(e, smooth((sec - a) / 0.5) * (1 - smooth((sec - (b - 0.5)) / 0.5)));
+  return e;
+}
 
-function cameraAt(sec, p) {
+const vlerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const orbitEye = (c) => {
+  const cp = Math.cos(c.pitch);
+  return [c.target[0] + c.dist * Math.sin(c.yaw) * cp, c.target[1] + c.dist * Math.sin(c.pitch), c.target[2] + c.dist * Math.cos(c.yaw) * cp];
+};
+const chainMid = () => [0, -((CHS.length - 1) * BotScene.LINK_GAP) / 2, 0];
+const fitDist = () => Math.max(CLOSE_DIST * 0.9, (SCENE.pxPerUnit(1) * ((CHS.length - 1) * BotScene.LINK_GAP + 3.02)) / (FINAL_TOP - 60));
+
+// the camera of the replay and of the final shot: it circles the link being forged
+function replayCam(sec, p) {
   const K = CHS.length;
   const GAP = BotScene.LINK_GAP;
   let kf = 0;
   for (const [m0, m1] of MOVES) kf += smooth((sec - m0) / (m1 - m0));
   const fin = smooth((sec - T1 + 0.2) / 2.0); // 0 during the replay, 1 in the final shot
-  const open = 1 - smooth(sec / 2.8); // 1 at the very start: a macro shot at the forge
+  const open = 1 - smooth((sec - (REW1 - 0.3)) / 2.6); // 1 as the replay starts: a macro shot at the forge
   const head = headAt(Math.max(0, p));
   const hp = SCENE.forgePoint(head.k, head.f);
   // look at the link being forged, leaning towards the forge point (all the way, in the macro shot)
@@ -506,31 +559,32 @@ function cameraAt(sec, p) {
   let tz = hp[2] * lean;
   let dist = CLOSE_DIST * (1 - 0.52 * open);
   // the end: step back until the whole chain stands above the result card
-  const chainH = (K - 1) * GAP + 3.02;
-  const fitDist = Math.max(CLOSE_DIST * 0.9, (SCENE.pxPerUnit(1) * chainH) / (FINAL_TOP - 190));
-  dist += (fitDist - dist) * fin;
+  dist += (fitDist() - dist) * fin;
   ty += (-((K - 1) * GAP) / 2 - ty) * fin;
   tx *= 1 - fin;
   tz *= 1 - fin;
   // focus: on the forge, shallow in the macro shot, everything sharp at the end
   const focus = [hp[0], hp[1], hp[2]];
-  let aperture = (0.3 + 0.3 * open) * (1 - 0.88 * fin);
+  let aperture = (0.07 + 0.4 * open) * (1 - 0.6 * fin);
   let roll = 0.035 * Math.sin(sec * 0.11 + 0.7);
-  // real highlights: the camera pushes in, tilts a little and pulls focus to that thread
+  // real highlights: the camera pushes in, tilts a little and pulls focus to that thread.
+  // The best and the worst trade get a real close-up.
   let zoom = 1;
   for (const h of PLAN.sel) {
     const e = envelope(h, sec);
     if (e <= 0) continue;
     const a = anchorOf(h);
-    zoom -= 0.16 * e;
-    tx += (a[0] - tx) * 0.34 * e;
-    ty += (a[1] - ty) * 0.34 * e;
-    tz += (a[2] - tz) * 0.34 * e;
+    const big = isInsert(h);
+    const pull = big ? 0.74 : 0.34;
+    zoom -= (big ? 0.4 + 0.035 * clamp(sec - h.s, 0, 2) : 0.16) * e;
+    tx += (a[0] - tx) * pull * e;
+    ty += (a[1] - ty) * pull * e;
+    tz += (a[2] - tz) * pull * e;
     for (let i = 0; i < 3; i++) focus[i] += (a[i] - focus[i]) * e;
-    aperture += 0.22 * e;
-    roll += (h.trade % 2 ? 0.05 : -0.05) * e;
+    aperture += (big ? 0.3 : 0.22) * e;
+    roll += (h.trade % 2 ? 1 : -1) * (big ? 0.085 : 0.05) * e;
   }
-  if (fin > 0) for (let i = 0; i < 3; i++) focus[i] += ([0, -((K - 1) * GAP) / 2, 0][i] - focus[i]) * fin;
+  if (fin > 0) for (let i = 0; i < 3; i++) focus[i] += (chainMid()[i] - focus[i]) * fin;
   return {
     target: [tx, ty, tz],
     yaw: 0.74 + 0.36 * Math.sin(sec * 0.17 + 0.5) + 0.05 * Math.sin(sec * 0.41 + 2) + 0.2 * open,
@@ -542,14 +596,62 @@ function cameraAt(sec, p) {
   };
 }
 
+// cold open, first shot: close on the finished chain, straight at the ring the last link
+// runs through, so the weave fills the frame; it drifts back slowly
+function gateCam(sec) {
+  const g = Math.max(0, CHS.length - 2);
+  return {
+    target: [0, -g * BotScene.LINK_GAP - 0.25, 0],
+    yaw: (g % 2 ? Math.PI / 2 : 0) + 0.04 + 0.15 * sec,
+    pitch: 0.05 + 0.03 * sec,
+    dist: 2.3 + 0.5 * sec,
+    roll: -0.1 + 0.08 * sec,
+  };
+}
+// cold open, second shot: the first link whole, while time runs back around it
+function unweaveCam(sec) {
+  return { target: [0, -0.1, 0], yaw: 0.55 + 0.12 * sec, pitch: 0.2, dist: 4.4, roll: 0 };
+}
+
+function cameraAt(sec, p) {
+  const base = replayCam(sec, p);
+  let eye = orbitEye(base);
+  let { target, focus, aperture, roll } = base;
+  if (sec < REW1 + 0.1) {
+    // close on the finished chain -> back to see the first link unweave -> in to where it starts
+    const gate = gateCam(sec);
+    const mid = unweaveCam(sec);
+    const a = smoother((sec - REW0 + 0.15) / 0.95);
+    const e2 = vlerp(orbitEye(gate), orbitEye(mid), a);
+    const t2 = vlerp(gate.target, mid.target, a);
+    const b = smoother((sec - (REW0 + 0.75)) / (REW1 - REW0 - 0.7));
+    eye = vlerp(e2, eye, b);
+    target = vlerp(t2, target, b);
+    focus = vlerp(t2, focus, b);
+    aperture = 0.04 + (aperture - 0.04) * b;
+    roll = gate.roll * (1 - a) + (roll - gate.roll * (1 - a)) * b;
+  }
+  const dv = [eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]];
+  const dist = Math.hypot(dv[0], dv[1], dv[2]);
+  return { eye, target, roll, dist, focus, aperture, yaw: Math.atan2(dv[0], dv[2]), pitch: Math.asin(dv[1] / dist) };
+}
+
 // everything the scene needs to draw this frame
+const ANCHOR_SHOT = [W / 2, 800]; // where the camera's target sits in a full-frame shot of a trade
 function sceneState(sec, p) {
   const cam = cameraAt(sec, p);
   const head = headAt(Math.max(0, p));
-  const dock = dockAt(sec);
+  const ins = insertAt(sec);
+  const dock = dockAt(sec) * (1 - ins);
+  const cold = sec < REW1 + 0.4; // the cold open: the finished chain, then its unweaving
   const hoops = [];
   CHS.forEach((c, k) => {
     if (k !== head.k) return;
+    if (sec >= REW0 && sec < REW1) {
+      // time runs back: the forge travels the links the other way
+      hoops.push({ k, f: head.f, color: c.color, gain: 1.3 * smooth((sec - REW0) / 0.2) * (1 - smooth((sec - REW1 + 0.25) / 0.25)) });
+      return;
+    }
     // the forge ignites with a flash just before its link starts
     const on = c.ignite;
     if (sec < on) return;
@@ -557,11 +659,13 @@ function sceneState(sec, p) {
     hoops.push({ k, f: head.f, color: c.color, gain });
   });
   const start = (k) => (k === 0 ? 0 : MOVES[k - 1][0] - 0.1);
-  const linkGain = CHS.map((c, k) => smooth((sec - start(k)) / 0.5));
+  // the bare rings: all there in the cold open; after it, each appears when its turn comes
+  const coldGain = cold ? 1 - smooth((sec - REW1 + 0.2) / 0.6) : 0;
+  const linkGain = CHS.map((c, k) => (k === 0 ? 1 : Math.max(coldGain, smooth((sec - start(k)) / 0.5))));
   // day ticks switch on in a sweep around the ring
-  const sweep = CHS.map((c, k) => 1.1 * clamp((sec - start(k) - 0.05) / 1.0, 0, 1));
+  const sweep = CHS.map((c, k) => (cold || k === 0 ? 1.1 : 1.1 * clamp((sec - start(k) - 0.05) / 1.0, 0, 1)));
   // a link flares the moment it is finished
-  const linkBoost = CHS.map((c) => (sec >= c.s1 ? 1.5 * Math.exp(-(sec - c.s1) / 0.5) : 0));
+  const linkBoost = CHS.map((c) => (sec >= c.s1 && sec > T0 ? 0.55 * Math.exp(-(sec - c.s1) / 0.5) : 0));
   linkBoost.forEach((b, k) => (linkGain[k] *= 1 + 2 * b));
   let hot = null;
   for (const h of PLAN.sel) {
@@ -569,7 +673,7 @@ function sceneState(sec, p) {
     if (e > 0 && h.trade !== undefined) hot = { bi: h.B.index, close: h.B.pClose[h.trade], gain: e };
   }
   // where the camera's target sits in the frame
-  const free = sec < T1 ? ANCHOR_OPEN : ANCHOR_END;
+  const free = sec >= T1 ? ANCHOR_END : [ANCHOR_OPEN[0] + (ANCHOR_SHOT[0] - ANCHOR_OPEN[0]) * ins, ANCHOR_OPEN[1] + (ANCHOR_SHOT[1] - ANCHOR_OPEN[1]) * ins];
   const ax = free[0] + (RING_CX - free[0]) * dock;
   const ay = free[1] + (RING_CY - free[1]) * dock;
   const fin = smooth((sec - T1) / 1.5);
@@ -588,11 +692,12 @@ function sceneState(sec, p) {
     linkGain,
     sweep,
     hot,
-    gain: clamp(CLOSE_DIST / cam.dist, 0.3, 1.15),
+    gain: clamp(5.8 / cam.dist, 0.3, 1.15) * (cold ? 0.8 : 1),
     linkBoost,
-    mask: dock,
-    // light shafts: from the forge while it works, from the heart of the chain at the end
-    rays: { point: fin > 0 ? [0, -((CHS.length - 1) * BotScene.LINK_GAP) / 2, 0] : SCENE.forgePoint(head.k, head.f), gain: Math.max(forging * (1 - fin), 0.6 * fin) + 0.6 * Math.max(...linkBoost) },
+    // the picture fills the frame behind the glass panels; it only steps back under the header
+    mask: [Math.max(dockAt(sec), sec < T1 ? smooth((sec - REW0) / 0.5) * 0.7 : 0) * (1 - 0.5 * ins), 0],
+    // light shafts: from the forge while it works, from the heart of the chain in the wide shots
+    rays: { point: fin > 0 || sec < REW0 ? chainMid() : SCENE.forgePoint(head.k, head.f), gain: Math.max(forging * (1 - fin), 0.6 * fin, sec < REW0 ? 0.35 : 0) + 0.6 * Math.max(...linkBoost) },
     exposure: 1 + 0.12 * hl,
   };
 }
@@ -662,7 +767,6 @@ function drawFrame(sec, frame = Math.round(sec * FPS)) {
   SCENE.render(view);
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
-  ctx.globalAlpha = smooth(sec / 0.45); // the picture fades in from black
   ctx.drawImage(SCENE.canvas, 0, 0);
   ctx.restore();
   hudDraw(sec, p, stateAt(p), view.cam, L);

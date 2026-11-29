@@ -5,10 +5,11 @@
  * Every chapter of the story (a stretch of trading with no long pause) forges one
  * link of a chain. A link is a ring woven from that chapter's real records, placed
  * around the ring by time: the forge point travels once around while the chapter
- * plays. One thread = one coin the bot watched, or one trade. A trade's thread is
- * gold while the position is open, flashes when it closes, then keeps its result
- * colour. How far a trade sits from the ring's core is its result in percent:
- * winners flare outward, losers sink inward.
+ * plays. One faint thread = one thing the bot looked at and passed (a coin, a market
+ * check). One trade = a strand of hair-thin fibres, more of them the bigger the trade;
+ * gold while the position is open, a flash when it closes, then its result colour.
+ * How far a trade sits from the ring's core is its result in percent: winners flare
+ * outward, losers sink inward. An order that was refused leaves a spike on the rim.
  *
  * Drawn like a film camera sees it (WebGL2):
  *  - every thread is a soft ribbon whose width follows perspective, so near threads
@@ -34,6 +35,17 @@ const BotScene = (() => {
     return x - Math.floor(x);
   };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  // how many entries of a rising list are <= v
+  function upperBound(arr, v) {
+    let lo = 0;
+    let hi = arr.length;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (arr[m] <= v) lo = m + 1;
+      else hi = m;
+    }
+    return lo;
+  }
 
   // ---------------------------------------------------------------- geometry
 
@@ -133,11 +145,11 @@ precision highp float;
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aOther; // the other end of this segment
 layout(location=2) in float aS;    // position along the thread
-layout(location=3) in vec3 aA;  // birth, close, kind (0 watched, 1 win, 2 loss)
+layout(location=3) in vec3 aA;  // birth, close, kind (0 watched, 1 win, 2 loss, 3 refused order)
 layout(location=4) in vec3 aB;  // seed, weight, link
 uniform mat4 uVP;
 uniform float uP, uR, uTime, uBase, uTrade, uFogNear, uFogK, uPx;
-uniform float uFlashW, uFlashT, uHotClose, uHotGain;
+uniform float uFlashW, uFlashT, uHotClose, uHotGain, uMinPx, uSpike;
 uniform float uLinkBoost[8];
 uniform vec2 uThick; // world thickness of a watched thread, of a trade thread
 uniform vec3 uColBase, uColTint1, uColTint2, uColWin, uColLoss;
@@ -162,7 +174,14 @@ void main() {
   float thick = kind < 0.5 ? uThick.x : uThick.y;
   if (kind < 0.5) {
     col = aB.x < 0.80 ? uColBase : (aB.x < 0.92 ? uColTint1 : uColTint2);
-    I = uBase * (0.55 + 1.4 * aB.y) + uFlashW * exp(-max(age, 0.0) / 0.5);
+    // a few threads carry most of the light and burn towards white; the rest are a faint haze
+    float tw = pow(fract(aB.x * 13.37 + 0.11), 6.0);
+    col = mix(col, vec3(1.0), 0.6 * tw);
+    I = uBase * (0.16 + 4.6 * tw + 1.0 * aB.y) + uFlashW * exp(-max(age, 0.0) / 0.5);
+  } else if (kind > 2.5) {
+    // a refused order: a fine needle on the rim, brightest at its root
+    col = mix(uColBase, vec3(1.0), 0.65);
+    I = uSpike * (1.0 - 0.9 * s) * (1.0 + 6.0 * exp(-age / 0.35));
   } else {
     float cAge = (uP - close) * uR;
     if (cAge < 0.0) {
@@ -172,12 +191,12 @@ void main() {
       vec3 res = kind < 1.5 ? uColWin : uColLoss;
       float fl = exp(-cAge / 0.45);
       col = mix(res, vec3(1.0), 0.7 * fl);
-      I = uTrade * (kind < 1.5 ? 1.0 : 0.85) + uFlashT * fl;
+      I = (uTrade * (kind < 1.5 ? 1.0 : 0.85) + uFlashT * fl) * aB.y;
       // the trade a highlight is about burns brighter and bolder than everything around it
-      float hot = step(abs(close - uHotClose), 1e-6) * uHotGain;
-      I += 5.0 * hot;
-      thick *= 1.0 + 1.2 * hot;
-      col = mix(col, vec3(1.0), 0.45 * hot);
+      float hot = step(abs(close - uHotClose), 1e-6) * uHotGain * (0.3 + 0.7 * aB.y);
+      I += 3.2 * hot;
+      thick *= 1.0 + 0.7 * hot;
+      col = mix(col, vec3(1.0), 0.28 * hot);
     }
   }
   // a bead of light running along every thread
@@ -188,7 +207,7 @@ void main() {
   vec4 cThis = uVP * vec4(aPos, 1.0);
   vec4 cOther = uVP * vec4(aOther, 1.0);
   float tpx = thick * uPx / max(cThis.w, 0.2);
-  float wide = max(tpx, 1.8) + cocOf(cThis.w) * uBlurPx;
+  float wide = max(tpx, uMinPx) + cocOf(cThis.w) * uBlurPx;
   float side;
   vec4 clip = ribbonCorner(cThis, cOther, wide, side);
   I *= clamp(tpx, 0.6, 8.0) / wide;
@@ -409,7 +428,8 @@ void main() {
   const FINAL_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uScene, uBloom, uGlow, uBlur;
-uniform float uExposure, uBloomK, uMask;
+uniform float uExposure, uBloomK;
+uniform vec2 uMask; // how far the picture steps back under the header, under the bottom panels
 uniform vec2 uRes;
 uniform vec4 uPanel[14];   // x, y, w, h in pixels from the top left
 uniform float uPanelA[14]; // how present each one is
@@ -446,8 +466,9 @@ void main() {
   c = mix(c, c * c * (3.0 - 2.0 * c), 0.22);
   c = pow(max(c, 0.0), vec3(0.94));
   // under the header and the bottom panels the picture steps back
-  float band = smoothstep(0.285, 0.335, vUv.y) * (1.0 - smoothstep(0.790, 0.850, vUv.y));
-  c *= mix(1.0, 0.06 + 0.94 * band, uMask);
+  float top = 1.0 - smoothstep(0.790, 0.850, vUv.y);
+  float bottom = smoothstep(0.285, 0.335, vUv.y);
+  c *= mix(1.0, 0.06 + 0.94 * top, uMask.x) * mix(1.0, 0.06 + 0.94 * bottom, uMask.y);
   // the glass itself: a little darker, with a cool veil
   c = mix(c, c * 0.56 + vec3(0.010, 0.014, 0.022), glass);
   o = vec4(c, 1.0);
@@ -649,39 +670,60 @@ void main() {
           const p = B.pAppear[i];
           const k = chapterOf(p);
           perChapter[k]++;
-          // most threads coil around the tube, some run along it
-          const runner = hash(s, 8) < 0.3;
-          const span = runner ? 0.8 + 0.8 * hash(s, 2) : 0.3 + 0.55 * hash(s, 2);
-          const turns = (hash(s, 3) < 0.5 ? -1 : 1) * (runner ? 0.15 + 0.7 * hash(s, 6) : 1.2 + 2.6 * hash(s, 6));
-          const rho = RM * (0.28 + 0.64 * hash(s, 5));
-          off = writeThread(wData, off, k, angleOf(fracIn(k, p)), span, turns, hash(s, 4) * TAU, rho, p, 9, 0, hash(s, 7), B.lines[i].w || 0, lineAnchor, i * 3);
+          // half of them run a long way along the ring, winding slowly: the weave; the rest coil tightly
+          const f = fracIn(k, p);
+          const runner = hash(s, 8) < 0.55;
+          const span = Math.min(runner ? 1.0 + 1.5 * hash(s, 2) : 0.35 + 0.6 * hash(s, 2), TAU * SWEEP * f + 0.45);
+          const turns = (hash(s, 3) < 0.5 ? -1 : 1) * (runner ? 0.3 + 1.1 * hash(s, 6) : 1.2 + 2.0 * hash(s, 6));
+          const rho = RM * (0.3 + 0.7 * hash(s, 5));
+          off = writeThread(wData, off, k, angleOf(f), span, turns, hash(s, 4) * TAU, rho, p, 9, 0, hash(s, 7), B.lines[i].w || 0, lineAnchor, i * 3);
         }
+        const wBirth = Float64Array.from(watched.map((i) => B.pAppear[i])); // rising: lines are in time order
         // trades: distance from the core = result in percent, relative to this bot's usual size
         const abs = B.trades.map((t) => (t.pct === null ? null : Math.abs(t.pct))).filter((v) => v !== null).sort((a, b) => a - b);
         const scale = abs.length ? Math.max(1e-6, abs[Math.floor(abs.length * 0.9)]) : 1;
-        const tData = new Float32Array(B.trades.length * SEG);
+        // a trade is a strand of fibres: more of them the more was put in (against this bot's usual size)
+        const stakes = B.trades.map((t) => t.stake || 0).filter((v) => v > 0).sort((a, b) => a - b);
+        const usual = stakes.length ? stakes[stakes.length >> 1] : 0;
+        const fibres = B.trades.map((t) => (usual > 0 && t.stake > 0 ? clamp(Math.round(5 * Math.sqrt(t.stake / usual)), 3, 9) : 5));
+        const order = B.trades.map((_, i) => i).sort((a, b) => B.pOpen[a] - B.pOpen[b]); // in the order they open
+        const tData = new Float32Array(fibres.reduce((a, b) => a + b, 0) * SEG);
         const tradeAnchor = new Float32Array(B.trades.length * 3);
+        const tBirth = new Float64Array(B.trades.length);
+        const tCum = new Uint32Array(B.trades.length + 1); // fibres of the first n trades
         off = 0;
         const tPerChapter = new Array(CH.length).fill(0);
-        B.trades.forEach((t, ti) => {
+        order.forEach((ti, n) => {
+          const t = B.trades[ti];
           const base = t.line >= 0 && t.line < B.lines.length ? B.lines[t.line].seed : 0.5;
           const s = (base + ti * 0.6180339) % 1;
           const p = B.pOpen[ti];
           const k = chapterOf(p);
-          tPerChapter[k]++;
+          const F = fibres[ti];
+          tBirth[n] = p;
+          tCum[n + 1] = tCum[n] + F;
+          tPerChapter[k] += 1 + 0.5 * (F - 1);
           const z = t.pct === null ? (t.pnl > 0 ? 0.3 : -0.3) : clamp(t.pct / scale, -1, 1);
-          const runner = hash(s, 8) < 0.35;
-          const span = runner ? 0.9 + 0.7 * hash(s, 2) : 0.5 + 0.5 * hash(s, 2);
-          const turns = (hash(s, 3) < 0.5 ? -1 : 1) * (runner ? 0.2 + 0.6 * hash(s, 6) : 1.0 + 1.6 * hash(s, 6));
+          const f = fracIn(k, p);
+          const runner = hash(s, 8) < 0.5;
+          const span = Math.min(runner ? 1.0 + 0.9 * hash(s, 2) : 0.5 + 0.5 * hash(s, 2), TAU * SWEEP * f + 0.45);
+          const turns = (hash(s, 3) < 0.5 ? -1 : 1) * (runner ? 0.35 + 0.8 * hash(s, 6) : 1.0 + 1.4 * hash(s, 6));
           const rho = RM * (1.0 + 0.6 * z);
-          off = writeThread(tData, off, k, angleOf(fracIn(k, p)), span, turns, hash(s, 4) * TAU, rho, p, B.pClose[ti], t.pnl > 0 ? 1 : 2, hash(s, 7), 0.5, tradeAnchor, ti * 3);
+          const v0 = hash(s, 4) * TAU;
+          const kind = t.pnl > 0 ? 1 : 2;
+          // the core fibre carries the strand; the others run beside it and drift a little apart
+          off = writeThread(tData, off, k, angleOf(f), span, turns, v0, rho, p, B.pClose[ti], kind, hash(s, 7), 1.0, tradeAnchor, ti * 3);
+          for (let q = 1; q < F; q++) {
+            const j = (a, amount) => (hash(s, 100 + q * 7 + a) - 0.5) * amount;
+            off = writeThread(tData, off, k, angleOf(f) + j(1, 0.06), span * (1 + j(2, 0.26)), turns * (1 + j(3, 0.16)), v0 + j(4, 0.8), rho + RM * j(5, 0.2), p, B.pClose[ti], kind, hash(s, 7 + q), 0.18 + 0.5 * hash(s, 60 + q), null, 0);
+          }
           // sparks thrown off when the trade closes
-          const n = t.pnl > 0 ? 9 : 5;
+          const nSparks = t.pnl > 0 ? 9 : 5;
           const col = t.pnl > 0 ? B.colors.win : B.colors.loss;
           const ax = tradeAnchor[ti * 3];
           const ay = tradeAnchor[ti * 3 + 1];
           const az = tradeAnchor[ti * 3 + 2];
-          for (let q = 0; q < n; q++) {
+          for (let q = 0; q < nSparks; q++) {
             const h1 = hash(s, 20 + q);
             const h2 = hash(s, 40 + q);
             const h3 = hash(s, 60 + q);
@@ -695,13 +737,39 @@ void main() {
         const density = (counts, meanSpan) => (Math.max(1, ...counts) * meanSpan) / (TAU * SWEEP);
         // threads born per unit of replay, in the busiest chapter -> how hard new ones may flash
         const rate = (counts) => Math.max(1e-9, ...counts.map((n, k) => n / Math.max(1e-6, CH[k].p1 - CH[k].p0)));
+        // orders that were refused (a failed buy, a fee gate): a spike on the rim where it happened
+        const rej = B.rejects || [];
+        const sData = new Float32Array(rej.length * 4 * 13);
+        const pa = [0, 0, 0];
+        const pb = [0, 0, 0];
+        off = 0;
+        rej.forEach((p, n) => {
+          const k = chapterOf(p);
+          const u = angleOf(fracIn(k, p));
+          const sd = hash(n + 1.5 + bi * 7919, 1);
+          const v = (hash(sd, 2) - 0.5) * 2.0;
+          linkPoint(k, u, RM * 1.3, v, pa);
+          linkPoint(k, u, RM * (1.75 + 1.1 * hash(sd, 3) * hash(sd, 4)), v, pb);
+          for (let c = 0; c < 4; c++) {
+            const atEnd = c & 1;
+            const a = atEnd ? pb : pa;
+            const b = atEnd ? pa : pb;
+            sData.set([a[0], a[1], a[2], b[0], b[1], b[2], atEnd, p, 9, 3, sd, 1, k], off);
+            off += 13;
+          }
+        });
         return {
           bi,
           colors: B.colors,
           watched: ribbon(wData, THREAD),
           trades: ribbon(tData, THREAD),
-          base: clamp(40 / density(perChapter, 0.74), 0.02, 0.6),
-          trade: clamp(26 / density(tPerChapter, 0.85), 0.2, 1.4),
+          spikes: ribbon(sData, THREAD),
+          wBirth,
+          tBirth,
+          tCum,
+          sBirth: Float64Array.from(rej),
+          base: clamp(40 / density(perChapter, 1.0), 0.02, 0.6),
+          trade: clamp(26 / density(tPerChapter, 0.95), 0.12, 1.4),
           rateW: rate(perChapter),
           rateT: rate(tPerChapter),
           lineAnchor,
@@ -746,6 +814,17 @@ void main() {
         const h = hash(i + 1, 4);
         const tint = h < 0.6 ? [0.45, 0.7, 1.0] : h < 0.82 ? [1.0, 0.72, 0.4] : [0.75, 0.55, 1.0];
         pts.push(Math.sin(ph) * Math.cos(th) * r, midY + Math.cos(ph) * r, Math.sin(ph) * Math.sin(th) * r, 0, 0, 0, 0, hash(i + 1, 5), 0, 0.03 + 0.07 * hash(i + 1, 6), tint[0], tint[1], tint[2]);
+      }
+      // fine dust around the chain itself: it drifts past the lens when the camera moves
+      const chainLen = (CH.length - 1) * LINK_GAP + 2.8;
+      for (let i = 0; i < 1100; i++) {
+        const sd = i + 7000.5;
+        const th = hash(sd, 1) * TAU;
+        const r = 0.5 + 3.4 * Math.sqrt(hash(sd, 2));
+        const h = hash(sd, 4);
+        const tint = h < 0.5 ? [0.55, 0.75, 1.0] : h < 0.8 ? [1.0, 0.8, 0.55] : [1.0, 1.0, 1.0];
+        const lum = 0.1 + 0.3 * hash(sd, 6) * hash(sd, 7);
+        pts.push(Math.cos(th) * r, midY + (hash(sd, 3) - 0.5) * (chainLen + 2.5), Math.sin(th) * r, 0, 0, 0, 0, hash(sd, 5), 0, 0.006 + 0.012 * hash(sd, 8), tint[0] * lum, tint[1] * lum, tint[2] * lum);
       }
       const stars = pointVao(new Float32Array(pts));
       // a burst where the forge ignites, and one all around a link at the second it is finished
@@ -793,13 +872,13 @@ void main() {
     /**
      * st: {
      *   p, sec, R,
-     *   cam: { target, yaw, pitch, roll, dist },
+     *   cam: { target, yaw, pitch, roll, dist } or { eye, target, roll, dist },
      *   ox, oy: where the target sits in the picture (NDC),
      *   focus: world point that is sharp, aperture: how fast things soften away from it,
      *   linkGain: [..] bare-ring brightness per link, sweep: [..] day ticks switched on (0..1),
      *   hoops: [{k,f,gain,color}], hot: {bi,close,gain} | null,
      *   gain: thread brightness, linkBoost: [..] flare per link,
-     *   mask: 0..1 dim the picture under the header and bottom panels,
+     *   mask: [top, bottom] 0..1 dim the picture under the header / under the bottom panels,
      *   rays: { point, gain } light shafts from this world point, exposure,
      *   panels: [{x,y,w,h,a}] glass panels (pixels): the picture is frosted behind them
      * }
@@ -808,7 +887,7 @@ void main() {
     function prepare(st) {
       const c = st.cam;
       const cp = Math.cos(c.pitch);
-      const eye = [c.target[0] + c.dist * Math.sin(c.yaw) * cp, c.target[1] + c.dist * Math.sin(c.pitch), c.target[2] + c.dist * Math.cos(c.yaw) * cp];
+      const eye = c.eye || [c.target[0] + c.dist * Math.sin(c.yaw) * cp, c.target[1] + c.dist * Math.sin(c.pitch), c.target[2] + c.dist * Math.cos(c.yaw) * cp];
       VP = mul(perspective(FOV, width / height, 0.1, 120), lookAt(eye, c.target, c.roll || 0));
       for (let col = 0; col < 4; col++) {
         VP[col * 4] += st.ox * VP[col * 4 + 3];
@@ -910,7 +989,8 @@ void main() {
       gl.uniform1f(U.uPx, uPx);
       gl.uniform1f(U.uFogNear, fogNear);
       gl.uniform1f(U.uFogK, fogK);
-      gl.uniform2f(U.uThick, 0.0042, 0.0068);
+      gl.uniform2f(U.uThick, st.thick ? st.thick[0] : 0.0034, st.thick ? st.thick[1] : 0.0044);
+      gl.uniform1f(U.uMinPx, st.minPx || 1.35);
       dof(P_THREAD);
       const boost = new Float32Array(8);
       (st.linkBoost || []).forEach((v, k) => {
@@ -931,8 +1011,14 @@ void main() {
         const hot = st.hot && st.hot.bi === B.bi ? st.hot : null;
         gl.uniform1f(U.uHotClose, hot ? Math.fround(hot.close) : -9);
         gl.uniform1f(U.uHotGain, hot ? hot.gain : 0);
-        if (B.watched.segs) drawRibbon(B.watched);
-        if (B.trades.segs) drawRibbon(B.trades);
+        gl.uniform1f(U.uSpike, 0.22 * st.gain);
+        // threads are stored in the order they are born: draw only those that exist by now
+        const nW = upperBound(B.wBirth, st.p);
+        if (nW) drawRibbon(B.watched, nW * (NPT - 1));
+        const nT = upperBound(B.tBirth, st.p);
+        if (nT) drawRibbon(B.trades, B.tCum[nT] * (NPT - 1));
+        const nS = upperBound(B.sBirth, st.p);
+        if (nS) drawRibbon(B.spikes, nS);
       }
 
       // ---- post
@@ -1021,7 +1107,8 @@ void main() {
       gl.uniform2f(F.uRes, width, height);
       gl.uniform1f(F.uExposure, (hdr ? 1.0 : 1.6) * (st.exposure || 1));
       gl.uniform1f(F.uBloomK, 0.13);
-      gl.uniform1f(F.uMask, st.mask || 0);
+      const mask = Array.isArray(st.mask) ? st.mask : [st.mask || 0, st.mask || 0];
+      gl.uniform2f(F.uMask, mask[0], mask[1]);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindVertexArray(null);

@@ -1,7 +1,7 @@
 "use strict";
-/* global W, H, D, BOTS, CLOCK, ALL, PLAN, CHS, LOOK, COL, RING, SIDE, RING_CX, RING_CY, T0, T1, R, HUD_IN, FINAL_TOP, SCENE, ctx,
+/* global W, H, D, BOTS, CLOCK, ALL, PLAN, CHS, LOOK, COL, RING, SIDE, RING_CX, RING_CY, T0, T1, R, HUD_IN, REW0, FINAL_TOP, SCENE, ctx,
    txt, rgba, num, pct, pctPlain, pad2, clamp, smooth, easeOut, upperBound, signColor, dateText, timeText, MONTHS,
-   dockAt, highlightAt, headAt, envelope, anchorOf, toScreen */
+   dockAt, highlightAt, insertAt, isInsert, progressAt, headAt, envelope, anchorOf, toScreen */
 /*
  * Everything drawn over the 3D scene: the instrument around the chain.
  *
@@ -15,7 +15,7 @@
 const ink = (a) => `rgba(234, 241, 250, ${a})`;
 const MONTHS_LONG = ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"];
 const WEEKDAYS = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"];
-const SIDE_H = [190, 190, 200, 172, 204]; // heights of the side modules (their sum + gaps = the main window)
+const SIDE_H = [172, 172, 170, 148, 172, 110]; // heights of the side modules (their sum + gaps = the main window)
 const GAP = 12;
 const FIGURE = /^([+−-]?[\d.,]+)(%)( per trade)?$/; // a highlight that is a percentage is set as a large figure
 
@@ -197,7 +197,10 @@ const chapterName = (c) => c.bots.map((k) => (LOOK[k] || LOOK.pump).name).join("
 // ------------------------------------------------------------------ layout: where everything sits this frame
 
 function hudLayout(sec) {
-  const d = dockAt(sec);
+  const ins = insertAt(sec); // a trade has the whole frame: the panels are away
+  const d = dockAt(sec) * (1 - ins);
+  // the header: comes in when time starts to run back, stays through the replay
+  const dh = Math.max(dockAt(sec), sec < T1 ? smooth((sec - (REW0 - 0.25)) / 0.45) : 0);
   const calm = 1 - 0.4 * highlightAt(sec);
   const sx = (1 - d) * 420;
   const by = (1 - d) * 640;
@@ -220,6 +223,9 @@ function hudLayout(sec) {
     if (h.kind === "gap") {
       const a = smooth((sec - a0) / 0.3) * (1 - smooth((sec - (a1 - 0.3)) / 0.3));
       cards.push({ kind: "pause", h, f: (sec - a0) / (a1 - a0), g: { x: RING_CX - 290, y: RING_CY - 88, w: 580, h: 176, a } });
+    } else if (isInsert(h)) {
+      const a = smooth((sec - a0 - 0.1) / 0.35) * (1 - smooth((sec - (a1 - 0.45)) / 0.4));
+      cards.push({ kind: "insert", h, anchor: toScreen(anchorOf(h)), t: sec - a0 - 0.1, a, g: { x: 0, y: 0, w: 0, h: 0, a: 0 } });
     } else {
       const inA = easeOut((sec - a0) / 0.3);
       const a = inA * (1 - smooth((sec - (a1 - 0.35)) / 0.35));
@@ -243,7 +249,7 @@ function hudLayout(sec) {
   }
   // the glass itself (blur, sheen) keeps its own presence: a panel stays a solid sheet while its text steps back
   const glassList = [...side, stream, ...bottom, ...cards.map((c) => c.g)].map((g) => ({ x: g.x, y: g.y, w: g.w, h: g.h, a: g.ga === undefined ? g.a : g.ga })).filter((g) => g.a > 0.004);
-  return { d, calm, side, stream, bottom, cards, glass: glassList };
+  return { d, dh, ins, calm, side, stream, bottom, cards, glass: glassList };
 }
 
 // ------------------------------------------------------------------ header
@@ -383,6 +389,23 @@ function hudViewfinder(a, sec, p, cam, L) {
   ctx.stroke();
   ctx.restore();
 
+  // the labels sit on a soft shade, so the weave can run behind them
+  ctx.save();
+  ctx.globalAlpha = a;
+  const shadeTop = ctx.createLinearGradient(0, y - 30, 0, y + 124);
+  shadeTop.addColorStop(0, "rgba(3,5,10,0.85)");
+  shadeTop.addColorStop(0.3, "rgba(3,5,10,0.72)");
+  shadeTop.addColorStop(1, "rgba(3,5,10,0)");
+  ctx.fillStyle = shadeTop;
+  ctx.fillRect(0, y - 30, W, 30); // right across, above the side panels
+  ctx.fillRect(0, y, x + w + 12, 124);
+  const shadeBottom = ctx.createLinearGradient(0, y + h - 96, 0, y + h + 8);
+  shadeBottom.addColorStop(0, "rgba(3,5,10,0)");
+  shadeBottom.addColorStop(1, "rgba(3,5,10,0.8)");
+  ctx.fillStyle = shadeBottom;
+  ctx.fillRect(0, y + h - 96, x + w + 12, 104);
+  ctx.restore();
+
   // chain map: a small ring per link, its arc showing how much of it is forged
   const head = headAt(Math.max(0, p));
   const from = Math.max(0, Math.min(head.k - 1, CHS.length - 2));
@@ -458,8 +481,17 @@ function hudViewfinder(a, sec, p, cam, L) {
   }
 
   // what a thread means, and where the camera is
-  cap("THREAD = TRADE · COIN WATCHED      OUT = WIN · IN = LOSS", x + 16, y + h - 16, { alpha: a, size: 9.5, color: ink(0.3), spacing: 2 });
+  cap("STRAND = TRADE · THREAD = WATCHED · NEEDLE = REFUSED", x + 16, y + h - 32, { alpha: a, size: 9.5, color: ink(0.3), spacing: 2 });
+  cap("OUT = WIN · IN = LOSS", x + 16, y + h - 16, { alpha: a, size: 9.5, color: ink(0.3), spacing: 2 });
+  hudLiveTag(a * (1 - highlightAt(sec)), sec);
   cap(`ORBIT ${((cam.yaw * 180) / Math.PI).toFixed(1)}°   TILT ${((cam.pitch * 180) / Math.PI).toFixed(1)}°`, x + w - 16, y + h - 16, { alpha: a, size: 9.5, color: ink(0.3), align: "right", spacing: 2 });
+  // what the chain is made of so far
+  const pp = Math.max(0, p);
+  const made = BOTS.reduce((m, B) => [m[0] + upperBound(B.pClose, pp), m[1] + upperBound(B.pAppear, pp), m[2] + upperBound(B.rejectP, pp)], [0, 0, 0]);
+  [["STRANDS", made[0]], ["THREADS", made[1]], ["NEEDLES", made[2]]].forEach(([name, n], i) => {
+    cap(name, x + w - 84, y + 36 + i * 17, { alpha: a, size: 9.5, color: ink(0.36), align: "right", spacing: 2 });
+    txt(ctx, num(n), x + w - 18, y + 36 + i * 17, { size: 11, weight: 500, spacing: 0.6, color: ink(0.8), align: "right", alpha: a });
+  });
 }
 
 // ------------------------------------------------------------------ side modules
@@ -468,11 +500,11 @@ function modWinRate(g, st) {
   glass(g);
   head(g, "01", "WIN RATE", st.trades ? `${num(st.trades)} TRADES` : "");
   const v = st.trades ? (st.wins / st.trades) * 100 : null;
-  figure(v === null ? "—" : num(v, 1), v === null ? "" : "%", g.x + 18, g.y + 100, { size: 60, alpha: g.a });
+  figure(v === null ? "—" : num(v, 1), v === null ? "" : "%", g.x + 18, g.y + 94, { size: 56, alpha: g.a });
   BOTS.forEach((B, k) => {
     const s = st.bots[k];
     const share = s.n ? s.wins / s.n : null;
-    row(g, g.y + 134 + k * 28, B.look.short, B.look.color, (x, w) => meter(x, g.y + 134 + k * 28, w, share, B.look.color, g.a), share === null ? "—" : pctPlain(share * 100));
+    row(g, g.y + 124 + k * 26, B.look.short, B.look.color, (x, w) => meter(x, g.y + 124 + k * 26, w, share, B.look.color, g.a), share === null ? "—" : pctPlain(share * 100));
   });
 }
 
@@ -480,11 +512,11 @@ function modReturn(g, st) {
   glass(g);
   head(g, "02", "RETURN / TRADE", "SIZE-WEIGHTED");
   const big = st.ret !== null ? st.ret : BOTS.length === 1 ? st.bots[0].ret : null;
-  figure(big === null ? "—" : `${big > 0 ? "+" : big < 0 ? "−" : ""}${num(big, 2)}`, big === null ? "" : "%", g.x + 18, g.y + 100, { size: 60, alpha: g.a, color: big === null ? ink(0.5) : signColor(big), unitColor: big === null ? ink(0.5) : rgba(signColor(big), 0.6) });
+  figure(big === null ? "—" : `${big > 0 ? "+" : big < 0 ? "−" : ""}${num(big, 2)}`, big === null ? "" : "%", g.x + 18, g.y + 94, { size: 56, alpha: g.a, color: big === null ? ink(0.5) : signColor(big), unitColor: big === null ? ink(0.5) : rgba(signColor(big), 0.6) });
   const scale = Math.max(1, ...D.story.totals.map((t) => Math.abs(t.ret || 0))) * 1.25;
   BOTS.forEach((B, k) => {
     const s = st.bots[k];
-    const y = g.y + 134 + k * 28;
+    const y = g.y + 124 + k * 26;
     row(g, y, B.look.short, B.look.color, (x, w) => meterDiv(x, y, w, s.ret === null ? null : s.ret / scale, g.a), s.ret === null ? "—" : pct(s.ret, 2), s.ret === null ? ink(0.4) : signColor(s.ret));
   });
 }
@@ -567,7 +599,7 @@ function modExits(g, st) {
   const rows = source.sort((a2, b2) => b2[1] - a2[1]).slice(0, 4);
   const total = Math.max(1, rows.reduce((s2, x2) => s2 + x2[1], 0));
   rows.forEach(([name, n], k) => {
-    const y = g.y + 64 + k * 27;
+    const y = g.y + 60 + k * 24;
     txt(ctx, name.toLowerCase(), g.x + 20, y + 4, { size: 12.5, weight: 400, color: ink(0.7), alpha: g.a });
     meter(g.x + 142, y, g.w - 142 - 70, n / total, lastBot.look.color, g.a);
     txt(ctx, pctPlain((n / total) * 100), g.x + g.w - 20, y + 5, { size: 13.5, weight: 500, color: ink(0.92), align: "right", alpha: g.a });
@@ -606,6 +638,59 @@ function modFeed(g, st, p) {
     cap(tag.slice(0, 14), g.x + 32 + lw + 9, y - 0.5, { alpha: fa, size: 9, color: ink(0.34), spacing: 1.6 });
     txt(ctx, pct(e.t.pct), g.x + g.w - 20, y, { size: 13.5, weight: 500, color, align: "right", alpha: fa });
   }
+}
+
+// every day of the story as a cell, a week per column: green or red by that day's result
+let DAYGRID = null;
+function dayGrid() {
+  if (DAYGRID) return DAYGRID;
+  const DAY = 86400000;
+  const d0 = new Date(CLOCK.start);
+  d0.setHours(0, 0, 0, 0);
+  const n = Math.max(1, Math.ceil((CLOCK.end - d0.getTime()) / DAY));
+  const days = Array.from({ length: n }, () => ({ sum: 0, trades: 0, seen: 0 }));
+  const at = (ms) => days[clamp(Math.floor((ms - d0.getTime()) / DAY), 0, n - 1)];
+  ALL.forEach((e, i) => {
+    const d = at(e.t.close);
+    d.sum += ALL.shape[i] - (i ? ALL.shape[i - 1] : 0); // in units of the bot's usual stake: no amounts
+    d.trades++;
+  });
+  for (const B of BOTS) for (const l of B.lines) at(l.t).seen++;
+  const first = (d0.getDay() + 6) % 7; // rows run Monday to Sunday
+  DAYGRID = { t0: d0.getTime(), days, first, weeks: Math.ceil((n + first) / 7), max: Math.max(1e-9, ...days.map((d) => Math.abs(d.sum))) };
+  return DAYGRID;
+}
+
+function modDays(g, p) {
+  glass(g);
+  head(g, "06", "DAYS", "RESULT PER DAY");
+  const G = dayGrid();
+  const today = Math.floor((CLOCK.msOf(Math.max(0, p)) - G.t0) / 86400000);
+  const x0 = g.x + 20;
+  const y0 = g.y + 44;
+  const cw = Math.min(14, (g.w - 40) / G.weeks);
+  const ch = (g.h - 58) / 7;
+  ctx.save();
+  ctx.globalAlpha = g.a;
+  G.days.forEach((d, i) => {
+    const col = Math.floor((i + G.first) / 7);
+    const row = (i + G.first) % 7;
+    const x = x0 + col * cw;
+    const y = y0 + row * ch;
+    const w = Math.max(1.5, cw - 2);
+    const h = Math.max(1.5, ch - 2);
+    if (p < 0 || i > today) ctx.fillStyle = "rgba(255,255,255,0.045)"; // not yet
+    else if (d.trades) ctx.fillStyle = rgba(d.sum >= 0 ? COL.green : COL.red, 0.3 + 0.7 * Math.sqrt(Math.abs(d.sum) / G.max));
+    else if (d.seen) ctx.fillStyle = "rgba(255,255,255,0.17)"; // watched, did not trade
+    else ctx.fillStyle = "rgba(255,255,255,0.045)";
+    ctx.fillRect(x, y, w, h);
+    if (p >= 0 && i === today) {
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x - 1.5, y - 1.5, w + 3, h + 3);
+    }
+  });
+  ctx.restore();
 }
 
 // ------------------------------------------------------------------ bottom modules
@@ -694,7 +779,7 @@ function modStream(g, p) {
 
 function modResults(g, st) {
   glass(g);
-  head(g, "06", "RESULTS BY BOT");
+  head(g, "07", "RESULTS BY BOT");
   const cx = g.x + g.w / 2;
   const cy = g.y + 196;
   const r = 104;
@@ -766,7 +851,7 @@ function modResults(g, st) {
 
 function modRange(g, st) {
   glass(g);
-  head(g, "07", "RANGE PER TRADE");
+  head(g, "08", "RANGE PER TRADE");
   const rows = [];
   BOTS.forEach((B, k) => {
     const s = st.bots[k];
@@ -840,7 +925,7 @@ function modRange(g, st) {
 
 function modTop(g, st) {
   glass(g);
-  head(g, "08", "MOST TRADED", "SHARE");
+  head(g, "09", "MOST TRADED", "SHARE");
   const counts = new Map();
   for (let i = 0; i < st.m; i++) {
     const e = ALL[i];
@@ -904,6 +989,102 @@ function cardHighlight(c, sec) {
     txt(ctx, h.value, g.x + 21, g.y + 102, { size, weight: 300, spacing: 0.5, color: ink(0.96), alpha: g.a });
   }
   cap(h.sub.toUpperCase(), g.x + 22, g.y + 126, { alpha: g.a, size: 9.5, color: ink(0.5), spacing: 1.8 });
+}
+
+// a trade that has the whole frame: its figure, large, over the picture
+function cardInsert(c, sec) {
+  const { h, a, t, anchor } = c;
+  if (a <= 0.004) return;
+  const color = h.kind === "best" ? COL.green : COL.red;
+  // the lower part of the picture darkens under the type
+  ctx.save();
+  ctx.globalAlpha = a;
+  const scrim = ctx.createLinearGradient(0, 1060, 0, 1920);
+  scrim.addColorStop(0, "rgba(3,5,10,0)");
+  scrim.addColorStop(0.5, "rgba(3,5,10,0.74)");
+  scrim.addColorStop(1, "rgba(3,5,10,0.6)");
+  ctx.fillStyle = scrim;
+  ctx.fillRect(0, 1060, W, H - 1060);
+  // the thread it is about
+  ctx.strokeStyle = rgba(color, 0.9);
+  ctx.lineWidth = 1.2;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 14;
+  ctx.beginPath();
+  ctx.arc(anchor.x, anchor.y, 22 + 3 * Math.sin(sec * 6), 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = rgba(color, 0.5);
+  ctx.beginPath();
+  for (let i = 0; i < 4; i++) {
+    const ang = (i * Math.PI) / 2 + sec * 0.6;
+    ctx.moveTo(anchor.x + Math.cos(ang) * 30, anchor.y + Math.sin(ang) * 30);
+    ctx.lineTo(anchor.x + Math.cos(ang) * 40, anchor.y + Math.sin(ang) * 40);
+  }
+  ctx.stroke();
+  ctx.restore();
+  const label = h.sub.split(" · ")[0].toUpperCase();
+  cap(label, anchor.x + 52, anchor.y + 4, { alpha: a, size: 12, color: ink(0.92), spacing: 3 });
+  // the type
+  // (kept clear of the bottom of the frame, where apps put their own captions)
+  const x = 64 - (1 - easeOut(t / 0.5)) * 36;
+  const y = 1290;
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.fillStyle = color;
+  ctx.fillRect(x + 2, y - 30, 64 * easeOut(t / 0.6), 2);
+  ctx.restore();
+  cap(`${dateText(h.t)}  ·  ${timeText(h.t)}`, x + 2, y, { alpha: a, size: 12.5, color: ink(0.6), spacing: 3.4 });
+  txt(ctx, h.title, x + 1, y + 46, { size: 25, weight: 600, spacing: 5.5, color, alpha: a });
+  const m = FIGURE.exec(h.value);
+  if (m) {
+    // the figure counts up to its value
+    const target = parseFloat(m[1].replace(/[+−-]/g, "").replace(/,/g, ""));
+    const sign = /^[−-]/.test(m[1]) ? "−" : "+";
+    figure(`${sign}${num(target * easeOut(t / 0.75), 1)}`, "%", x - 9, y + 252, { size: 212, weight: 200, alpha: a, unitColor: rgba(color, 0.9) });
+  } else txt(ctx, h.value, x, y + 200, { size: 88, weight: 200, color: ink(0.97), alpha: a });
+  cap(h.sub.toUpperCase(), x + 2, y + 304, { alpha: a, size: 13, color: ink(0.7), spacing: 3.2 });
+}
+
+// a small tag on the trade that closed last: the chain is being woven from real trades, here is one
+function hudLiveTag(a, sec) {
+  if (a <= 0.004 || sec < T0 + 0.6 || sec > T1 - 0.2) return;
+  const slot = 0.5;
+  const q = Math.floor(sec / slot) * slot;
+  const m = upperBound(ALL.p, progressAt(q)) - 1;
+  if (m < 0) return;
+  const e = ALL[m];
+  const ph = (sec - q) / slot;
+  const al = a * smooth(ph / 0.14) * (1 - smooth((ph - 0.78) / 0.22));
+  const at = toScreen(SCENE.tradeAnchor(e.B.index, e.i));
+  if (at.x < RING.x + 60 || at.x > RING.x + RING.w - 60 || at.y < RING.y + 120 || at.y > RING.y + RING.h - 90) return;
+  const color = e.B.look.color;
+  const text = `${e.t.label.replace(/USDT$/, "")}${e.B.key === "bybit" ? " " + e.t.side : ""}`;
+  const value = pct(e.t.pct, 1);
+  const tw = widthOf(text, 10.5, 600, 2.2);
+  const vw = widthOf(value, 10.5, 600, 1);
+  const left = at.x > RING_CX;
+  const bw = tw + vw + 40;
+  const bx = left ? at.x - 46 - bw : at.x + 46;
+  const by = at.y - 44;
+  ctx.save();
+  ctx.globalAlpha = al;
+  ctx.strokeStyle = rgba(color, 0.9);
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(at.x + (left ? -5 : 5), at.y - 5);
+  ctx.lineTo(left ? bx + bw : bx, by + 22);
+  ctx.stroke();
+  ctx.fillStyle = "rgba(3,5,10,0.72)";
+  ctx.fillRect(bx, by, bw, 22);
+  ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, 21);
+  ctx.fillStyle = "#fff";
+  ctx.beginPath();
+  ctx.arc(at.x, at.y, 2.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  cap(text, bx + 12, by + 15, { alpha: al, color: ink(0.92), spacing: 2.2 });
+  txt(ctx, value, bx + bw - 12, by + 15, { size: 10.5, weight: 600, spacing: 1, color: signColor(e.t.pct || e.t.pnl), align: "right", alpha: al });
 }
 
 // how the link ended -> the pause -> the next link
@@ -984,16 +1165,17 @@ function hudFooter(a) {
 function hudDraw(sec, p, st, cam, L) {
   const d = L.d;
   ctx.save();
-  ctx.translate(0, -(1 - d) * 60);
-  hudHeader(d, sec, p);
+  ctx.translate(0, -(1 - L.dh) * 40);
+  hudHeader(L.dh, sec, p);
   ctx.restore();
   hudViewfinder(d, sec, p, cam, L);
-  const [g1, g2, g3, g4, g5] = L.side;
+  const [g1, g2, g3, g4, g5, g6] = L.side;
   modWinRate(g1, st);
   modReturn(g2, st);
   modSpread(g3, st, p);
   modExits(g4, st);
   modFeed(g5, st, p);
+  modDays(g6, p);
   modStream(L.stream, p);
   modResults(L.bottom[0], st);
   modRange(L.bottom[1], st);
@@ -1004,6 +1186,7 @@ function hudDraw(sec, p, st, cam, L) {
   ctx.restore();
   for (const c of L.cards) {
     if (c.kind === "highlight") cardHighlight(c, sec);
+    else if (c.kind === "insert") cardInsert(c, sec);
     else if (c.kind === "pause") cardPause(c);
     else cardFinal(c);
   }

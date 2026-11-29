@@ -108,6 +108,24 @@ test("bybit logs: strategy per entry, market checks and fee-gate skips", () => {
   ], { logs });
   assert.deepEqual(bot.trades.map((t) => t.why).sort(), ["", "breakout"]);
   assert.equal(bot.logs.checks, 2);
+  // every market check that found no entry is a faint line of its own, in time order with the trades
+  assert.deepEqual(logs.checkTimes, [Date.parse("2026-07-14T10:00:00Z"), Date.parse("2026-07-14T12:00:00Z")]);
+  assert.equal(bot.watched, 2);
+  assert.equal(bot.lines.length, 4);
+  assert.deepEqual(bot.lines.map((l) => l.t), [...bot.lines.map((l) => l.t)].sort((a, b) => a - b));
+  for (const t of bot.trades) assert.equal(bot.lines[t.line].t, t.close);
+  // the fee gate's refusal is kept with the time it happened (the last time seen above it)
+  assert.deepEqual(bot.rejects, [{ t: Date.parse("2026-07-14T10:00:00Z") }]);
+  // none of the raw log times travel to the browser
+  assert.deepEqual(Object.keys(bot.logs).sort(), ["byStrategy", "checks", "feeRejects"]);
+});
+
+test("bybit: without logs the ring has one line per trade and nothing watched", () => {
+  const bot = data.bybitTimeline([{ orderId: "1", symbol: "ETHUSDT", side: "Sell", closedPnl: "1", updatedTime: "1000" }]);
+  assert.equal(bot.lines.length, 1);
+  assert.equal(bot.watched, null);
+  assert.deepEqual(bot.rejects, []);
+  assert.equal(bot.trades[0].line, 0);
 });
 
 test("story: one timeline, intermission for a long pause, highlights from real trades", () => {

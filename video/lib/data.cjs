@@ -138,6 +138,8 @@ function pumpTimeline(trades, research, { fromMs = 0, toMs = Infinity, live = fa
     decimals: 4,
     status: live ? "LIVE" : "STOPPED",
     lineWord: research.length ? "coin watched" : "trade",
+    watchWord: "COINS WATCHED",
+    watchSub: "every one checked, most skipped",
     perLine: research.length ? perLine : 1,
     watched: research.length ? coins.length : null,
     lines,
@@ -177,6 +179,8 @@ function loadPump(repoRoot, opts = {}) {
  */
 function parseBybitLogs(texts) {
   const entries = [];
+  const checkTimes = []; // when it looked at a market and found no entry
+  const rejectTimes = []; // when the fee gate refused an entry
   let checks = 0;
   let feeRejects = 0;
   const byStrategy = {};
@@ -188,15 +192,20 @@ function parseBybitLogs(texts) {
       const m = line.match(/^\[v\d+\] \[([A-Z0-9]+)\/([A-Za-z]+)\] (.*)$/);
       if (!m) continue;
       const [, symbol, strategy, rest] = m;
-      if (/no entry signal/.test(rest)) checks++;
-      else if (/entry REJECTED by fee gate/.test(rest)) feeRejects++;
+      if (/no entry signal/.test(rest)) {
+        checks++;
+        if (lastTs) checkTimes.push(lastTs);
+      } else if (/entry REJECTED by fee gate/.test(rest)) {
+        feeRejects++;
+        if (lastTs) rejectTimes.push(lastTs);
+      }
       else if (/^ENTRY recorded/.test(rest)) {
         byStrategy[strategy] = (byStrategy[strategy] || 0) + 1;
         if (lastTs) entries.push({ symbol, strategy, t: lastTs });
       }
     }
   }
-  return { checks, feeRejects, byStrategy, entries: entries.sort((a, b) => a.t - b.t) };
+  return { checks, feeRejects, byStrategy, entries: entries.sort((a, b) => a.t - b.t), checkTimes: checkTimes.sort((a, b) => a - b), rejectTimes: rejectTimes.sort((a, b) => a - b) };
 }
 
 function loadBybitLogs(repoRoot) {
@@ -209,7 +218,11 @@ function loadBybitLogs(repoRoot) {
   return texts.length ? parseBybitLogs(texts) : null;
 }
 
-/** Bybit closed-pnl rows (+ optional bot logs) -> bot timeline. One ring line per closed position. */
+/**
+ * Bybit closed-pnl rows (+ optional bot logs) -> bot timeline. One ring line per closed
+ * position; with logs, also one faint line per market check that found no entry
+ * (grouped when there are too many) and the times the fee gate refused an entry.
+ */
 function bybitTimeline(rows, { fromMs = 0, toMs = Infinity, logs = null } = {}) {
   const seen = new Set();
   const list = rows
@@ -233,7 +246,17 @@ function bybitTimeline(rows, { fromMs = 0, toMs = Infinity, logs = null } = {}) 
     return best;
   };
 
-  const lines = list.map((r) => ({ t: Number(r.updatedTime), seed: seedOf(`${r.orderId}${r.updatedTime}`), w: 0.6 }));
+  const inRange = (ms) => ms >= fromMs && ms <= toMs;
+  const checkT = logs && logs.checkTimes ? logs.checkTimes.filter(inRange) : [];
+  const perLine = Math.max(1, Math.ceil(checkT.length / MAX_LINES));
+  const tradeLines = list.map((r) => ({ t: Number(r.updatedTime), seed: seedOf(`${r.orderId}${r.updatedTime}`), w: 0.6 }));
+  const lines = [...tradeLines];
+  for (let i = 0; i < checkT.length; i += perLine) lines.push({ t: checkT[i], seed: seedOf(`check${i}:${checkT[i]}`), w: 0.12 });
+  lines.sort((a, b) => a.t - b.t);
+  const indexOf = new Map(lines.map((l, i) => [l, i]));
+  // refused entries: at most a couple of thousand marks
+  const rejT = logs && logs.rejectTimes ? logs.rejectTimes.filter(inRange) : [];
+  const rejStep = Math.max(1, Math.ceil(rejT.length / 2000));
   const trades = list.map((r, i) => {
     const entry = Number(r.cumEntryValue) || 0;
     const pnl = Number(r.closedPnl);
@@ -252,7 +275,7 @@ function bybitTimeline(rows, { fromMs = 0, toMs = Infinity, logs = null } = {}) 
       pct: stake > 0 ? (pnl / stake) * 100 : null, // ROI on margin, as Bybit shows it
       fee: Number.isFinite(fee) ? fee : 0,
       why: strategyFor(r.symbol, close) || "",
-      line: i,
+      line: indexOf.get(tradeLines[i]),
     };
   });
   const last = trades.length ? trades[trades.length - 1].close : 0;
@@ -263,12 +286,15 @@ function bybitTimeline(rows, { fromMs = 0, toMs = Infinity, logs = null } = {}) 
     unit: "USDT",
     decimals: 2,
     status: Date.now() - last < 2 * DAY ? "LIVE" : "STOPPED",
-    lineWord: "trade",
-    perLine: 1,
-    watched: null,
+    lineWord: checkT.length ? "market check" : "trade",
+    watchWord: "MARKET CHECKS",
+    watchSub: "looked at the market, found no entry",
+    perLine: checkT.length ? perLine : 1,
+    watched: checkT.length || null,
     lines,
     trades,
     fails: [],
+    rejects: rejT.filter((_, i) => i % rejStep === 0).map((t) => ({ t })),
     logs: logs ? { checks: logs.checks, feeRejects: logs.feeRejects, byStrategy: logs.byStrategy } : null,
   };
 }
@@ -497,7 +523,7 @@ function buildStory(bots, solUsd = null) {
       for (const m of [1000, 5000, 10000, 50000]) {
         if (bot.watched < m) break;
         const li = Math.min(bot.lines.length - 1, Math.floor(m / bot.perLine));
-        H.push({ t: bot.lines[li].t, kind: "coins", bot: bot.key, line: li, priority: 4, title: `${m.toLocaleString("en-US")} COINS WATCHED`, value: bot.title, sub: "every one checked, most skipped" });
+        H.push({ t: bot.lines[li].t, kind: "coins", bot: bot.key, line: li, priority: 4, title: `${m.toLocaleString("en-US")} ${bot.watchWord || "COINS WATCHED"}`, value: bot.title, sub: bot.watchSub || "every one checked, most skipped" });
       }
     }
   }
@@ -580,7 +606,13 @@ function demoBots(seed = 7) {
   }
   const strat = ["supertrend", "pullback", "breakout"];
   const logEntries = rows.filter((r) => Number(r.updatedTime) > runs[1][0]).map((r) => ({ symbol: r.symbol, strategy: strat[Math.floor(rnd() * 3)], t: Number(r.updatedTime) - 3600e3 })).sort((a, b) => a.t - b.t);
-  const logs = { checks: 48210, feeRejects: 312, byStrategy: { supertrend: 562, pullback: 103, breakout: 42 }, entries: logEntries };
+  const during = () => {
+    const [t0, span] = rnd() < 27 / 30.2 ? runs[0] : runs[1];
+    return Math.round(t0 + rnd() * span);
+  };
+  const checkTimes = Array.from({ length: 48210 }, during).sort((a, b) => a - b);
+  const rejectTimes = Array.from({ length: 312 }, during).sort((a, b) => a - b);
+  const logs = { checks: 48210, feeRejects: 312, byStrategy: { supertrend: 562, pullback: 103, breakout: 42 }, entries: logEntries, checkTimes, rejectTimes };
   const bybit = bybitTimeline(rows, { logs });
   bybit.status = "STOPPED";
 
