@@ -257,6 +257,24 @@ function prep() {
     return wins30 / Math.min(30, i + 1); // share won of the last 30 trades
   });
   ALL.hour = Uint8Array.from(ALL, (x) => new Date(x.t.close).getHours());
+  ALL.wday = Uint8Array.from(ALL, (x) => (new Date(x.t.close).getDay() + 6) % 7); // Monday = 0
+  // running sums of the results in percent (and their powers): mean, spread, skew and tails at any moment
+  const N1 = ALL.length + 1;
+  ALL.sum = [0, 1, 2, 3, 4].map(() => new Float64Array(N1));
+  ALL.forEach((x, i) => {
+    const v = x.t.pct;
+    for (let k = 0; k <= 4; k++) ALL.sum[k][i + 1] = ALL.sum[k][i] + (v === null ? 0 : Math.pow(v, k));
+  });
+  // each bot's own average trade and spread (how unusual one trade is)
+  for (const B of BOTS) {
+    const v = B.trades.map((t) => t.pct).filter((x) => x !== null);
+    B.pctMean = v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0;
+    B.pctStd = v.length > 1 ? Math.sqrt(v.reduce((a, b) => a + (b - B.pctMean) ** 2, 0) / (v.length - 1)) : 0;
+  }
+  // Monte Carlo: fixed random numbers, so the simulated paths move with the replay instead of flickering
+  let seed = 20261107;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  ALL.mc = Array.from({ length: 48 }, () => Float32Array.from({ length: ALL.length }, rnd));
   ALL.ext = Math.max(1, ...ALL.map((x) => (x.t.pct === null ? 0 : Math.abs(x.t.pct)))); // the largest move in the film
   buildChapters();
   PLAN = planStory();
@@ -330,6 +348,8 @@ function planStory() {
       if (!B) continue;
       c.B = B;
       c.p = CLOCK.pOf(h.t);
+      const pc = h.trade !== undefined ? B.trades[h.trade].pct : null;
+      c.sigmas = pc !== null && B.pctStd > 0 ? (pc - B.pctMean) / B.pctStd : null; // how many spreads from this bot's average trade
       c.line = h.trade !== undefined ? B.trades[h.trade].line : h.line;
       if (c.line === undefined || c.line < 0) continue;
       c.chapter = D.story.chapters.findIndex((ch) => h.t >= ch.from - 1 && h.t <= ch.to + 1) + 1;
@@ -496,7 +516,50 @@ function stateAt(p) {
     avgLoss: lossN ? lossPct / lossN : null,
     bestW,
     bestL,
+    ...statsAt(m, winN + lossN ? winN / (winN + lossN) : null, winN ? winPct / winN : null, lossN ? lossPct / lossN : null),
   };
+}
+
+// The mathematics of the trades so far (results in percent per trade):
+//   mean and spread, skew and tails; the expectancy E = p*W - (1-p)*L; the Kelly fraction
+//   f* = p - (1-p)/b with b = W/L; and a test of the win rate against a coin flip,
+//   z = (p - 0.5) / sqrt(0.25/n), with the chance of a |z| this large by luck alone.
+function erfc(x) {
+  // Abramowitz & Stegun 7.1.26
+  const t = 1 / (1 + 0.3275911 * Math.abs(x));
+  const y = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429)))) * Math.exp(-x * x);
+  return x >= 0 ? y : 2 - y;
+}
+function statsAt(m, p, avgWin, avgLoss) {
+  const n = ALL.sum[0][m];
+  const out = { n, p, mean: null, std: null, skew: null, kurt: null, sharpe: null, expectancy: null, payoffB: null, kelly: null, z: null, pValue: null, pErr: null };
+  if (!n) return out;
+  const m1 = ALL.sum[1][m] / n;
+  out.mean = m1;
+  if (n > 1) {
+    const m2 = ALL.sum[2][m] / n - m1 * m1; // central moments from the running sums
+    const m3 = ALL.sum[3][m] / n - 3 * m1 * (ALL.sum[2][m] / n) + 2 * m1 ** 3;
+    const m4 = ALL.sum[4][m] / n - 4 * m1 * (ALL.sum[3][m] / n) + 6 * m1 * m1 * (ALL.sum[2][m] / n) - 3 * m1 ** 4;
+    if (m2 > 1e-12) {
+      out.std = Math.sqrt((m2 * n) / (n - 1));
+      out.skew = m3 / Math.pow(m2, 1.5);
+      out.kurt = m4 / (m2 * m2) - 3; // 0 for a bell curve; above it, fatter tails
+      out.sharpe = m1 / out.std;
+    }
+  }
+  if (p !== null) {
+    const W = avgWin === null ? 0 : avgWin;
+    const L = avgLoss === null ? 0 : Math.abs(avgLoss);
+    out.expectancy = p * W - (1 - p) * L;
+    if (W > 0 && L > 0) {
+      out.payoffB = W / L;
+      out.kelly = p - (1 - p) / out.payoffB;
+    }
+    out.z = (p - 0.5) / Math.sqrt(0.25 / n);
+    out.pValue = erfc(Math.abs(out.z) / Math.SQRT2);
+    out.pErr = 1.96 * Math.sqrt((p * (1 - p)) / n) * 100; // 95% of the time the true win rate is within this
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------ the scene: the chain (WebGL, see scene.js)
@@ -525,15 +588,19 @@ function buildChapters() {
     const color = c.bots.length === 1 ? hex3((LOOK[c.bots[0]] || LOOK.pump).color) : hex3(COL.gold);
     // a tick on the ring for every day of the chapter (every few days when it is long)
     const ticks = [];
+    const tickMs = []; // the midnight each tick stands for
     const step = Math.max(1, Math.ceil((c.to - c.from) / 86400000 / 60));
     const d = new Date(c.from);
     d.setHours(0, 0, 0, 0);
     for (let t = d.getTime() + 86400000, i = 0; t < c.to; t += 86400000, i++) {
-      if (i % step === 0) ticks.push((CLOCK.pOf(t) - p0) / Math.max(1e-9, p1 - p0));
+      if (i % step === 0) {
+        ticks.push((CLOCK.pOf(t) - p0) / Math.max(1e-9, p1 - p0));
+        tickMs.push(t);
+      }
     }
-    return { ...c, p0, p1, color, ticks };
+    return { ...c, p0, p1, color, ticks, tickMs };
   });
-  if (!CHS.length) CHS = [{ from: CLOCK.start, to: CLOCK.end, p0: 0, p1: 1, bots: BOTS.map((b) => b.key), color: hex3(COL.gold), ticks: [] }];
+  if (!CHS.length) CHS = [{ from: CLOCK.start, to: CLOCK.end, p0: 0, p1: 1, bots: BOTS.map((b) => b.key), color: hex3(COL.gold), ticks: [], tickMs: [] }];
 }
 
 function buildScene() {
@@ -904,7 +971,7 @@ async function record() {
 async function main() {
   D = await (await fetch("/data.json")).json();
   try {
-    await Promise.all(["200 20px Inter", "400 20px Inter", "600 20px Inter"].map((f) => document.fonts.load(f)));
+    await Promise.all(["200 20px Inter", "400 20px Inter", "600 20px Inter", "italic 20px KaTeX_Math", "20px KaTeX_Main"].map((f) => document.fonts.load(f)));
   } catch {
     /* system fonts then */
   }

@@ -69,18 +69,45 @@ behind them as soft light.
   (a mark lights up when that part acts) and a calendar line of when each bot
   was busy.
 - **Main window**: a small map of the links, a scale for how far the current
-  link is, how many strands, threads and needles there are so far, and a tag
-  on the trade that just closed.
-- **Side: the analysis.** Performance (win rate, return per trade, profit
-  factor, payoff, longest winning and losing streak); the equity line with
-  its drawdown under it (shape only); the distribution of trade results with
-  the average win and the average loss; the win rate of the last 30 trades,
-  trade by trade; trades by hour of the day, green or red by that hour's
-  result; share and average result by strategy (Bybit, from its logs) or by
-  exit (pump.fun); and every day of the story as a cell.
-- **Bottom**: every trade as a mark in the order they closed, results by bot,
-  the range per trade (worst · average · best, and pump.fun's average peak vs
-  exit), the most traded markets and a live feed.
+  link is, a plate of live readouts (strands, threads, needles; the forge's
+  angle θ; mean μ, spread σ, skew γ, tails κ and Sharpe S of the trades so
+  far), dates written inside the ring's own opening (they turn with the
+  camera), the forge's angle travelling round, and a tag on the trade that
+  just closed.
+- **Side: the analysis.**
+  1. Performance: win rate with its 95% margin, return per trade, profit
+     factor, payoff, longest winning and losing streak.
+  2. Equity with a **Monte Carlo** fan: 48 simulated futures, each made by
+     drawing the trades so far again at random, with their middle 80% and
+     median; the drawdown under it. Shape only.
+  3. Distribution of trade results with the average win and loss, and the
+     bell curve of the same mean and spread laid over it.
+  4. **The math**: three formulas with the trades' own numbers put in
+     (see below).
+  5. Win rate of the last 30 trades, trade by trade.
+  6. Hour × weekday: a cell for every hour of every weekday, green or red by
+     what those trades made.
+  7. Every day of the story as a cell.
+- **Bottom**: every trade as a mark in the order they closed; results by bot,
+  with share and average result by strategy (Bybit, from its logs) or by exit
+  (pump.fun); the range per trade; the most traded markets and a live feed.
+- **Close-ups** also say how unusual the trade is: how many spreads (σ) from
+  that bot's average trade.
+- **The result card** ends with the verdict in one line: profit factor,
+  expectancy, z and P.
+
+## The mathematics
+
+All of it is computed from the trades shown so far, in percent per trade.
+
+| On screen | What it is |
+|---|---|
+| `E = p·W − (1−p)·L` | Expectancy: what one trade is worth on average. `p` is the win rate, `W` the average win, `L` the average loss. |
+| `f* = p − (1−p)/b`, `b = W/L` | The Kelly fraction: how much of the account that formula would put on one trade. Zero or less reads **NO EDGE**. |
+| `z = (p − 0.5)/√(0.25/n)` | Is the win rate different from a coin flip? `P(|Z| > |z|)` is the chance of a result this far from 50% by luck alone. Under 1.96 either way: not different from a coin flip. |
+| `±` beside the win rate | 95% of the time the true win rate is within this. |
+| `μ σ γ κ S` | Mean, spread, skew, excess kurtosis (0 for a bell curve; above it, fatter tails) and Sharpe (`μ/σ`) of the trade results. |
+| Monte Carlo | A bootstrap: the remaining trades of the film are drawn at random from the trades so far, 48 times. |
 
 **Profit factor** = everything won ÷ everything lost. **Payoff** = the average
 win ÷ the average loss. Where both bots are counted together, each trade is
@@ -129,5 +156,6 @@ each panel.
 open, replay, close-ups, final), the camera (position, tilt, focus, aperture)
 and the MP4 encoder (WebCodecs + mp4-muxer).
 
-Font: Inter (SIL Open Font License, in `vendor/fonts/`). MP4 packing:
-mp4-muxer (MIT, `vendor/`).
+Fonts: Inter (SIL Open Font License) for everything, and KaTeX's math fonts
+(from the KaTeX project, license in `vendor/fonts/`) for the formulas. MP4
+packing: mp4-muxer (MIT, `vendor/`).

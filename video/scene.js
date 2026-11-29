@@ -1133,6 +1133,8 @@ void main() {
       tradeAnchor: (bi, ti) => M.bots[bi].tradeAnchor.subarray(ti * 3, ti * 3 + 3),
       lineAnchor: (bi, li) => M.bots[bi].lineAnchor.subarray(li * 3, li * 3 + 3),
       forgePoint: (k, f) => linkPoint(k, angleOf(f), 0, 0, [0, 0, 0]),
+      // a point beside the ring at moment f of link k: r tube radii out from the core, v around the tube (0 = outward)
+      rimPoint: (k, f, r, v = 0) => linkPoint(k, angleOf(f), RM * r, v, [0, 0, 0]),
       pxPerUnit: (dist) => height / 2 / Math.tan(FOV / 2) / dist,
     };
   }

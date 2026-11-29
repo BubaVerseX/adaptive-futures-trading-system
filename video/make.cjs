@@ -129,6 +129,8 @@ function serve(payload, args) {
           "hud.js",
           "vendor/mp4-muxer.js",
           "vendor/fonts/inter-latin-wght-normal.woff2",
+          "vendor/fonts/KaTeX_Math-Italic.woff2",
+          "vendor/fonts/KaTeX_Main-Regular.woff2",
         ];
         if (!allowed.includes(file)) {
           res.writeHead(404);
