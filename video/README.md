@@ -32,11 +32,19 @@ travels once around while the chapter plays, and a tick marks every day.
 - The next chapter's link is forged through the last one. Every new run of a
   bot adds a link, so the chain grows with the history.
 
-Real highlights slow the replay down, zoom in and light up the thread they are
-about: a bot going live, best and worst trade, win streaks, trade and
-coins-watched milestones. A long pause becomes a short card while the camera
-moves to the next link. The last seconds step back to show the whole chain
-over the final result.
+## How it plays
+
+1. **Opening shot** (2 seconds, full frame): the bare ring draws itself on with
+   its day ticks, the forge ignites with a flash and sparks, and the camera
+   pulls back from a close shot while the dashboard slides in around the picture.
+2. **The replay**: the forge weaves the link. Real highlights slow the replay
+   down; the camera pushes in, tilts a little and pulls focus to the thread they
+   are about, which burns brighter, while the panels step back: a bot going
+   live, best and worst trade, win streaks, trade and coins-watched milestones.
+   When a link is finished it flares and throws off a ring of sparks; a long
+   pause becomes a short card while the camera moves to the next link.
+3. **Final shot** (full frame again): the panels leave, the camera steps back
+   until the whole chain stands sharp over the final result.
 
 ## The panels
 
@@ -72,11 +80,20 @@ Options: `--seconds N`, `--days N`, `--bybit-from 2026-05-01`, `--no-bybit`,
 
 ## How it is drawn
 
-`scene.js` is the 3D scene (WebGL2): threads and sparks are drawn as light
-into a half-float buffer, so dense areas keep their colour instead of clipping
-to white, then bloom, an anamorphic streak and a filmic tone map.
+`scene.js` is the 3D scene (WebGL2), drawn the way a film camera sees it:
+
+- every thread is a soft ribbon whose width follows perspective, so near
+  threads are bolder than far ones;
+- a real depth of field: what is off the focus distance spreads out and dims,
+  so far threads soften and sparks and stars turn into bokeh discs;
+- light adds up in a half-float buffer, so dense areas keep their colour
+  instead of clipping to white;
+- bloom, an anamorphic streak, light shafts from the forge, a faint drifting
+  nebula, a touch of chromatic aberration, a filmic tone map and a colour grade.
+
 `render.js` is everything else: the replay clock, the highlight plan, the
-camera, the panels, and the MP4 encoder (WebCodecs + mp4-muxer).
+camera (position, tilt, focus, aperture), the panels and how they dock, and
+the MP4 encoder (WebCodecs + mp4-muxer).
 
 Fonts: Space Grotesk and JetBrains Mono (SIL Open Font License, in
 `vendor/fonts/`). MP4 packing: mp4-muxer (MIT, `vendor/`).

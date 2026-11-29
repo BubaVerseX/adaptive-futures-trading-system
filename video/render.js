@@ -45,8 +45,9 @@ const RING_CX = RING.x + RING.w / 2;
 const RING_CY = RING.y + RING.h / 2 + 6;
 
 let DUR = 30;
-const T0 = 1.0; // replay starts (after the dashboard fades in)
-let T1 = 26; // replay ends, final result holds
+const HUD_IN = 1.0; // the panels start sliding in
+const T0 = 2.2; // replay starts: after the opening shot, once the panels have docked
+let T1 = 25.4; // replay ends, the final shot begins
 let R = T1 - T0;
 
 const canvas = document.getElementById("c");
@@ -243,7 +244,7 @@ function prepBot(bot, index) {
 
 function prep() {
   DUR = D.seconds || 30;
-  T1 = DUR - 4;
+  T1 = DUR - 4.6;
   R = T1 - T0;
   CLOCK = buildClock();
   BOTS = D.bots.map((b, i) => prepBot(b, i));
@@ -433,9 +434,10 @@ function stateAt(p) {
 let SCENE;
 let CHS; // the chapters as stretches of the replay: { p0, p1, s0, s1, bots, color, ticks }
 let MOVES; // camera moves from one link to the next: [fromSec, toSec]
-const GL_Y = 296; // where the 3D picture sits in the frame
-const GL_H = 1050;
-const CLOSE_DIST = 5.75; // camera distance while a link is being forged
+const CLOSE_DIST = 5.8; // camera distance while a link is being forged
+const FINAL_TOP = 1340; // top of the result card in the final shot
+const ANCHOR_OPEN = [W / 2, 900]; // where the camera's target sits in the frame: opening shot
+const ANCHOR_END = [W / 2, 725]; // ...and final shot (docked, it is the centre of the main window)
 const hex3 = (hex) => {
   const n = parseInt(hex.slice(1), 16);
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
@@ -465,16 +467,17 @@ function buildChapters() {
 }
 
 function buildScene() {
-  for (const c of CHS) {
+  CHS.forEach((c, k) => {
     c.s0 = PLAN.map.secOf(c.p0);
     c.s1 = PLAN.map.secOf(c.p1);
-  }
+    c.ignite = k === 0 ? 0.6 : c.s0 - 0.3; // the forge lights up just before its link starts
+  });
   MOVES = [];
   for (let k = 1; k < CHS.length; k++) {
     const m0 = CHS[k - 1].s1 - 0.1;
     MOVES.push([m0, Math.max(m0 + 1.5, CHS[k].s0 + 0.3)]);
   }
-  SCENE = BotScene.create({ width: W, height: GL_H });
+  SCENE = BotScene.create({ width: W, height: H });
   SCENE.build({
     chapters: CHS,
     bots: BOTS.map((B) => ({
@@ -508,56 +511,86 @@ function envelope(h, sec) {
   return smooth((sec - (h.s - 0.3)) / 0.45) * (1 - smooth((sec - (h.s + 1.35)) / 0.55));
 }
 
-const FINAL_ROW = 58;
-const finalCardHeight = () => 100 + D.story.totals.length * FINAL_ROW + (D.story.overallRet !== null && D.story.totals.length > 1 ? FINAL_ROW + 6 : 0);
+// 0 = the picture fills the frame (opening and final shot), 1 = docked into the dashboard
+function dockAt(sec) {
+  return smooth((sec - HUD_IN) / 1.2) * (1 - smooth((sec - T1 - 0.05) / 1.0));
+}
+// how strongly a highlight has the stage right now (0..1)
+function highlightAt(sec) {
+  let e = 0;
+  for (const h of PLAN.sel) e = Math.max(e, envelope(h, sec));
+  return e;
+}
 
 function cameraAt(sec, p) {
   const K = CHS.length;
   const GAP = BotScene.LINK_GAP;
   let kf = 0;
   for (const [m0, m1] of MOVES) kf += smooth((sec - m0) / (m1 - m0));
-  const fin = smooth((sec - T1 + 0.3) / 1.8); // 0 during the replay, 1 at the end
+  const fin = smooth((sec - T1 + 0.2) / 2.0); // 0 during the replay, 1 in the final shot
+  const open = 1 - smooth(sec / 2.8); // 1 at the very start: a macro shot at the forge
   const head = headAt(Math.max(0, p));
   const hp = SCENE.forgePoint(head.k, head.f);
-  // look at the link being forged, leaning a little towards the forge point
-  const lean = 0.16 * (1 - fin);
+  // look at the link being forged, leaning towards the forge point (all the way, in the macro shot)
+  const lean = (0.16 + 0.7 * open) * (1 - fin);
   let tx = hp[0] * lean;
   let ty = -kf * GAP + (hp[1] + kf * GAP) * lean;
   let tz = hp[2] * lean;
-  let dist = CLOSE_DIST * (1.22 - 0.22 * easeOut(sec / 1.5));
-  // the end: step back until the whole chain fits above the result card
-  const room = RING.h - finalCardHeight() - 110;
+  let dist = CLOSE_DIST * (1 - 0.52 * open);
+  // the end: step back until the whole chain stands above the result card
   const chainH = (K - 1) * GAP + 3.02;
-  const fitDist = Math.max(CLOSE_DIST, (SCENE.pxPerUnit(1) * chainH) / room);
-  const up = (RING_CY - (RING.y + 62 + room / 2)) / SCENE.pxPerUnit(fitDist); // world units the chain moves up
+  const fitDist = Math.max(CLOSE_DIST * 0.9, (SCENE.pxPerUnit(1) * chainH) / (FINAL_TOP - 190));
   dist += (fitDist - dist) * fin;
-  ty += (-((K - 1) * GAP) / 2 - up - ty) * fin;
+  ty += (-((K - 1) * GAP) / 2 - ty) * fin;
   tx *= 1 - fin;
   tz *= 1 - fin;
-  // real highlights pull the camera in
+  // focus: on the forge, shallow in the macro shot, everything sharp at the end
+  const focus = [hp[0], hp[1], hp[2]];
+  let aperture = (0.3 + 0.3 * open) * (1 - 0.88 * fin);
+  let roll = 0.035 * Math.sin(sec * 0.11 + 0.7);
+  // real highlights: the camera pushes in, tilts a little and pulls focus to that thread
   let zoom = 1;
   for (const h of PLAN.sel) {
     const e = envelope(h, sec);
     if (e <= 0) continue;
     const a = anchorOf(h);
-    zoom -= 0.14 * e;
-    tx += (a[0] - tx) * 0.3 * e;
-    ty += (a[1] - ty) * 0.3 * e;
-    tz += (a[2] - tz) * 0.3 * e;
+    zoom -= 0.16 * e;
+    tx += (a[0] - tx) * 0.34 * e;
+    ty += (a[1] - ty) * 0.34 * e;
+    tz += (a[2] - tz) * 0.34 * e;
+    for (let i = 0; i < 3; i++) focus[i] += (a[i] - focus[i]) * e;
+    aperture += 0.22 * e;
+    roll += (h.trade % 2 ? 0.05 : -0.05) * e;
   }
-  return { target: [tx, ty, tz], yaw: 0.78 + 0.34 * Math.sin(sec * 0.2 + 0.4), pitch: 0.1 + 0.07 * Math.sin(sec * 0.15 + 1), dist: dist * zoom };
+  if (fin > 0) for (let i = 0; i < 3; i++) focus[i] += ([0, -((K - 1) * GAP) / 2, 0][i] - focus[i]) * fin;
+  return {
+    target: [tx, ty, tz],
+    yaw: 0.74 + 0.36 * Math.sin(sec * 0.17 + 0.5) + 0.05 * Math.sin(sec * 0.41 + 2) + 0.2 * open,
+    pitch: 0.1 + 0.08 * Math.sin(sec * 0.13 + 1) + 0.2 * open,
+    roll,
+    dist: dist * zoom,
+    focus,
+    aperture,
+  };
 }
 
 function drawScene(sec, p, alpha) {
   const cam = cameraAt(sec, p);
   const head = headAt(Math.max(0, p));
+  const dock = dockAt(sec);
   const hoops = [];
   CHS.forEach((c, k) => {
     if (k !== head.k) return;
-    const gain = smooth((sec - c.s0 + 0.25) / 0.35) * (1 - smooth((sec - c.s1) / 0.5));
+    // the forge ignites with a flash just before its link starts
+    const on = c.ignite;
+    if (sec < on) return;
+    const gain = smooth((sec - on) / 0.25) * (1 + 2.5 * Math.exp(-(sec - on) / 0.3)) * (1 - smooth((sec - c.s1) / 0.5));
     hoops.push({ k, f: head.f, color: c.color, gain });
   });
-  const linkGain = CHS.map((c, k) => (k === 0 ? smooth(sec / 1.0) : smooth((sec - (MOVES[k - 1][0] - 0.1)) / 0.9)));
+  const start = (k) => (k === 0 ? 0 : MOVES[k - 1][0] - 0.1);
+  const linkGain = CHS.map((c, k) => smooth((sec - start(k)) / 0.5));
+  // day ticks switch on in a sweep around the ring
+  const sweep = CHS.map((c, k) => 1.1 * clamp((sec - start(k) - 0.05) / 1.0, 0, 1));
   // a link flares the moment it is finished
   const linkBoost = CHS.map((c) => (sec >= c.s1 ? 1.5 * Math.exp(-(sec - c.s1) / 0.5) : 0));
   linkBoost.forEach((b, k) => (linkGain[k] *= 1 + 2 * b));
@@ -566,23 +599,37 @@ function drawScene(sec, p, alpha) {
     const e = envelope(h, sec);
     if (e > 0 && h.trade !== undefined) hot = { bi: h.B.index, close: h.B.pClose[h.trade], gain: e };
   }
+  // where the camera's target sits in the frame
+  const free = sec < T1 ? ANCHOR_OPEN : ANCHOR_END;
+  const ax = free[0] + (RING_CX - free[0]) * dock;
+  const ay = free[1] + (RING_CY - free[1]) * dock;
+  const fin = smooth((sec - T1) / 1.5);
+  const forging = hoops.length ? Math.min(1, hoops[0].gain) : 0;
+  const hl = highlightAt(sec);
   SCENE.render({
     p,
     sec,
     R,
     cam,
-    ox: (RING_CX - W / 2) / (W / 2),
-    oy: -(RING_CY - (GL_Y + GL_H / 2)) / (GL_H / 2),
+    ox: (ax - W / 2) / (W / 2),
+    oy: -(ay - H / 2) / (H / 2),
+    focus: cam.focus,
+    aperture: cam.aperture,
     hoops,
     linkGain,
+    sweep,
     hot,
     gain: clamp(CLOSE_DIST / cam.dist, 0.3, 1.15),
     linkBoost,
+    mask: dock,
+    // light shafts: from the forge while it works, from the heart of the chain at the end
+    rays: { point: fin > 0 ? [0, -((CHS.length - 1) * BotScene.LINK_GAP) / 2, 0] : SCENE.forgePoint(head.k, head.f), gain: Math.max(forging * (1 - fin), 0.6 * fin) + 0.6 * Math.max(...linkBoost) },
+    exposure: 1 + 0.12 * hl,
   });
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
   ctx.globalAlpha = alpha;
-  ctx.drawImage(SCENE.canvas, 0, GL_Y);
+  ctx.drawImage(SCENE.canvas, 0, 0);
   ctx.restore();
   return cam;
 }
@@ -590,7 +637,7 @@ function drawScene(sec, p, alpha) {
 // world point -> pixel in the frame (after drawScene)
 function toScreen(w) {
   const s = SCENE.project(w[0], w[1], w[2]);
-  return { x: s.x, y: s.y + GL_Y };
+  return { x: s.x, y: s.y };
 }
 
 // ------------------------------------------------------------------ header
@@ -866,7 +913,7 @@ function side(a, st, p, sec) {
   const x = SIDE.x;
   const w = SIDE.w;
   let y = RING.y;
-  const fade = (k) => a * smooth((sec - 0.15 - k * 0.08) / 0.5);
+  const fade = (k) => a * smooth((sec - HUD_IN - 0.1 - k * 0.09) / 0.5);
 
   // 1. activity
   let h = 140;
@@ -1099,7 +1146,7 @@ function bottom(a, st, sec) {
   const h = 448;
   const gap = 12;
   const w = (W - 56 - gap * 2) / 3;
-  const fade = (k) => a * smooth((sec - 0.4 - k * 0.1) / 0.5);
+  const fade = (k) => a * smooth((sec - HUD_IN - 0.3 - k * 0.1) / 0.5);
 
   // A. results by bot (donut)
   let x = 28;
@@ -1264,47 +1311,53 @@ function footer(a) {
   txt(ctx, src, W / 2, 1900, { size: 11, weight: 700, color: COL.dim, align: "center", alpha: a });
 }
 
-// ------------------------------------------------------------------ the end: final result under the chain
+// ------------------------------------------------------------------ the end: the whole chain over the final result
 
-function finalCard(sec) {
+function finalShot(sec) {
   const t = sec - T1;
-  if (t <= 0) return;
-  const a = smooth((t - 0.2) / 0.6);
+  if (t <= 0.5) return;
+  // a quiet title line once the panels are gone
+  const la = smooth((t - 0.9) / 0.7);
+  txt(ctx, `| ${D.brand || "BUBAVERSE"} LAB / TRADE ARCHITECTURE`, 40, 64, { size: 17, weight: 700, color: COL.mid, spacing: 1, alpha: la });
+  const days = Math.max(1, Math.ceil(CLOCK.span / 86400000));
+  txt(ctx, `■ FINAL · ${days} DAYS`, W - 40, 64, { size: 17, weight: 700, color: COL.gold, align: "right", alpha: la });
+
+  const a = smooth((t - 1.0) / 0.7);
   const tr = [...D.story.totals].sort((x2, y2) => (x2.first || 0) - (y2.first || 0));
-  const bw = 640;
-  const bh = finalCardHeight();
-  const bx = RING_CX - bw / 2;
-  const by = RING.y + RING.h - bh - 44 + (1 - easeOut((t - 0.2) / 0.7)) * 30;
-  panel(bx, by, bw, bh, "FINAL RESULT", a, `${dateText(CLOCK.start)} → ${dateText(CLOCK.end)}`, COL.gold, 0.9);
-  const cols = [bx + 390, bx + 500, bx + bw - 24];
-  txt(ctx, "RETURN/TRADE", cols[0], by + 58, { size: 11, weight: 700, color: COL.dim, align: "right", alpha: a });
-  txt(ctx, "WON", cols[1], by + 58, { size: 11, weight: 700, color: COL.dim, align: "right", alpha: a });
-  txt(ctx, "TRADES", cols[2], by + 58, { size: 11, weight: 700, color: COL.dim, align: "right", alpha: a });
-  let y = by + 102;
+  const both = D.story.overallRet !== null && tr.length > 1;
+  const row = 84;
+  const bw = 900;
+  const bh = 128 + tr.length * row + (both ? row + 16 : 0);
+  const bx = (W - bw) / 2;
+  const by = FINAL_TOP + (1 - easeOut((t - 1.0) / 0.9)) * 50;
+  panel(bx, by, bw, bh, "", a, "", COL.gold, 0.8);
+  txt(ctx, "FINAL RESULT", bx + 30, by + 42, { size: 15, weight: 700, color: COL.gold, spacing: 3, alpha: a });
+  txt(ctx, `${dateText(CLOCK.start)} → ${dateText(CLOCK.end)}`, bx + bw - 30, by + 42, { size: 15, weight: 700, color: COL.dim, align: "right", alpha: a });
+  const cols = [bx + 560, bx + 720, bx + bw - 30];
+  ["RETURN / TRADE", "WON", "TRADES"].forEach((label, i) => txt(ctx, label, cols[i], by + 86, { size: 13, weight: 700, color: COL.dim, spacing: 1, align: "right", alpha: a }));
+  let y = by + 148;
+  const line = (name, color, ret, wins, n, ra) => {
+    txt(ctx, name, bx + 30, y, { font: SANS, size: 30, weight: 700, color, spacing: 1, alpha: ra });
+    txt(ctx, pct(ret, 2), cols[0], y, { font: SANS, size: 40, weight: 700, color: ret === null ? COL.dim : signColor(ret), align: "right", alpha: ra });
+    txt(ctx, n ? pctPlain((wins / n) * 100) : "—", cols[1], y, { font: SANS, size: 40, weight: 700, align: "right", alpha: ra });
+    txt(ctx, num(n), cols[2], y, { font: SANS, size: 40, weight: 700, color: COL.mid, align: "right", alpha: ra });
+  };
   tr.forEach((b, i) => {
     const look = LOOK[b.key] || LOOK.pump;
-    const ra = a * smooth((t - 0.5 - i * 0.15) / 0.4);
-    txt(ctx, look.name, bx + 24, y, { font: SANS, size: 21, weight: 700, color: look.color, spacing: 1, alpha: ra });
-    txt(ctx, pct(b.ret, 2), cols[0], y, { font: SANS, size: 28, weight: 700, color: b.ret === null ? COL.dim : signColor(b.ret), align: "right", alpha: ra });
-    txt(ctx, b.trades ? pctPlain((b.wins / b.trades) * 100) : "—", cols[1], y, { font: SANS, size: 28, weight: 700, align: "right", alpha: ra });
-    txt(ctx, num(b.trades), cols[2], y, { font: SANS, size: 28, weight: 700, color: COL.mid, align: "right", alpha: ra });
-    y += FINAL_ROW;
+    line(look.name, look.color, b.ret, b.wins, b.trades, a * smooth((t - 1.3 - i * 0.18) / 0.45));
+    y += row;
   });
-  if (D.story.overallRet !== null && tr.length > 1) {
-    const ra = a * smooth((t - 0.9) / 0.4);
+  if (both) {
+    const ra = a * smooth((t - 1.3 - tr.length * 0.18) / 0.45);
     ctx.save();
     ctx.globalAlpha = ra;
     ctx.fillStyle = "rgba(160,190,230,0.25)";
-    y += 6;
-    ctx.fillRect(bx + 24, y - 40, bw - 48, 1);
+    ctx.fillRect(bx + 30, y - 52, bw - 60, 1);
     ctx.restore();
-    const wins = tr.reduce((s, b) => s + b.wins, 0);
-    const n = tr.reduce((s, b) => s + b.trades, 0);
-    txt(ctx, "BOTH BOTS", bx + 24, y, { font: SANS, size: 22, weight: 700, color: COL.gold, spacing: 1, alpha: ra });
-    txt(ctx, pct(D.story.overallRet, 2), cols[0], y, { font: SANS, size: 28, weight: 700, color: signColor(D.story.overallRet), align: "right", alpha: ra });
-    txt(ctx, n ? pctPlain((wins / n) * 100) : "—", cols[1], y, { font: SANS, size: 28, weight: 700, align: "right", alpha: ra });
-    txt(ctx, num(n), cols[2], y, { font: SANS, size: 28, weight: 700, color: COL.mid, align: "right", alpha: ra });
+    y += 16;
+    line("BOTH BOTS", COL.gold, D.story.overallRet, tr.reduce((sum, b) => sum + b.wins, 0), tr.reduce((sum, b) => sum + b.trades, 0), ra);
   }
+  footer(la);
 }
 
 // ------------------------------------------------------------------ film look
@@ -1375,19 +1428,29 @@ function background() {
 function drawFrame(sec, frame = Math.round(sec * FPS)) {
   const p = progressAt(sec);
   background();
-  const a = smooth(sec / 0.8); // the dashboard fades in from black
-  const cam = drawScene(sec, p, a);
+  const cam = drawScene(sec, p, smooth(sec / 0.45)); // the picture fades in from black
   const st = stateAt(p);
-  const final = sec >= T1;
-  header(a, sec, p, final);
-  chainFrame(a, sec, p, cam);
-  side(a, st, p, sec);
-  stream(a, p);
-  bottom(a, st, sec);
-  footer(a);
+  // the dashboard slides in around the picture, steps back for highlights, and leaves for the final shot
+  const d = dockAt(sec);
+  const calm = 1 - 0.45 * highlightAt(sec);
+  ctx.save();
+  ctx.translate(0, -(1 - d) * 60);
+  header(d, sec, p, false);
+  ctx.restore();
+  chainFrame(d, sec, p, cam);
+  ctx.save();
+  ctx.translate((1 - d) * 420, 0);
+  side(d * calm, st, p, sec);
+  ctx.restore();
+  ctx.save();
+  ctx.translate(0, (1 - d) * 640);
+  stream(d, p);
+  bottom(d * calm, st, sec);
+  footer(d);
+  ctx.restore();
   cards(sec);
   intermission(sec);
-  finalCard(sec);
+  finalShot(sec);
   filmLook(frame);
 }
 
